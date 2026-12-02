@@ -231,8 +231,31 @@ function loadStyle(owner, request, recovery = false) {
   return owner.promise;
 }
 
+function trackExportMenuPosition(exportButton, exportMenu) {
+  // Reflow can move the export button without changing its size.
+  let frame;
+  const update = () => {
+    frame = undefined;
+    if (!exportMenu.isConnected || !exportMenu.matches(':popover-open')) return;
+    const anchor = exportButton.getBoundingClientRect();
+    const { width, height } = exportMenu.getBoundingClientRect();
+    const gap = 4;
+    const below = anchor.bottom + gap;
+    const left = `${Math.round(Math.max(gap, anchor.right - width))}px`;
+    const top = `${Math.round(below + height <= window.innerHeight ? below : Math.max(gap, anchor.top - gap - height))}px`;
+    if (exportMenu.style.left !== left) exportMenu.style.left = left;
+    if (exportMenu.style.top !== top) exportMenu.style.top = top;
+    frame = window.requestAnimationFrame(update);
+  };
+  update();
+  return () => {
+    if (frame !== undefined) window.cancelAnimationFrame(frame);
+  };
+}
+
 function setActionAvailability(entry) {
   const ready = Boolean(readyPreview(entry));
+  entry.previewControls.hidden = entry.wrapper.dataset.view === 'code' || !entry.pane.querySelector('svg');
   entry.btnFullscreen.disabled = !viewablePreview(entry);
   entry.btnEdit.disabled = entry.streaming;
   entry.btnDownloadSvg.disabled = !ready;
@@ -381,6 +404,8 @@ function setView(entry, view) {
   for (const button of entry.views.children) {
     button.setAttribute('aria-pressed', String(button.dataset.view === view));
   }
+  const controlsParent = view === 'edit' ? entry.previewHeader : entry.bar;
+  if (entry.previewControls.parentElement !== controlsParent) controlsParent.append(entry.previewControls);
   if (view === 'edit') {
     entry.preview.append(entry.feedback);
     if (!entry.draftDirty) syncDraftFromMessage(entry);
@@ -703,7 +728,7 @@ function createEntry(code, nativeSource, streaming = false) {
   pane.className = 'dsh-mmd-pane';
   pane.dataset.state = 'loading';
   pane.setAttribute('role', 'group');
-  previewHeader.append(previewLabel, previewControls);
+  previewHeader.append(previewLabel);
   preview.append(previewHeader, pane);
   const codePane = document.createElement('pre');
   codePane.className = 'dsh-mmd-code';
@@ -756,7 +781,7 @@ function createEntry(code, nativeSource, streaming = false) {
   wrapper.append(bar, feedback, body);
 
   const entry = {
-    code, wrapper, bar, views, fileActions, preview, previewControls, pane, codePane, editor, body, feedback,
+    code, wrapper, bar, views, fileActions, preview, previewHeader, previewControls, pane, codePane, editor, body, feedback,
     sourceLabel, previewLabel, draftHint, btnReset, noticeEl, configWarning, errorEl, errorActions, statusEl,
     type: 'mermaid', btnDiagram, btnCode, btnEdit, errorDetails, detailsLabel, detailText,
     btnFullscreen, btnDownloadSvg, btnDownloadPng, btnDownloadPngBackground, btnCopy, btnDownloadMmd, btnRetry, btnDiagnostics, diagnosticsSource,
@@ -785,13 +810,11 @@ function createEntry(code, nativeSource, streaming = false) {
   btnCopy.addEventListener('click', () => { void copyText(entry, currentRawSource(entry), 'copied'); });
   exportMenu.addEventListener('toggle', (event) => {
     exportButton.setAttribute('aria-expanded', String(event.newState === 'open'));
+    entry.stopExportMenuTracking?.();
+    entry.stopExportMenuTracking = null;
     if (event.newState !== 'open') return;
     if (!window.CSS.supports('position-area: block-end span-inline-start')) {
-      const rect = exportButton.getBoundingClientRect();
-      const gap = 4;
-      exportMenu.style.left = `${Math.max(gap, rect.right - exportMenu.offsetWidth)}px`;
-      exportMenu.style.top = `${rect.bottom + gap + exportMenu.offsetHeight <= window.innerHeight
-        ? rect.bottom + gap : Math.max(gap, rect.top - gap - exportMenu.offsetHeight)}px`;
+      entry.stopExportMenuTracking = trackExportMenuPosition(exportButton, exportMenu);
     }
     if (!exportMenu.contains(document.activeElement)) exportMenu.querySelector('button:enabled')?.focus({ preventScroll: true });
   });
@@ -1197,6 +1220,7 @@ function maybeEnhance(code) {
 function disposeEntry(entry) {
   if (entry.stableTimer) clearTimeout(entry.stableTimer);
   cancelScheduledRender(entry);
+  entry.stopExportMenuTracking?.();
   entry.renderGeneration += 1;
   entry.renderController?.abort();
   mount?.viewport?.unobserve(entry.wrapper);

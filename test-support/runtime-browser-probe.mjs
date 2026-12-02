@@ -11,7 +11,8 @@ import { normalizeRenderConfig } from '../src/render-config.js';
 const args = process.argv.slice(2);
 const smokeCases = args[0] === '--smoke' ? new Set([
   'issue1InvalidSource', 'issues4And7Titlebar', 'issue6TooltipOverflow', 'issues8And10ExportAndDraft',
-  'issue9Original', 'issue12Original', 'codeRetryExport', 'palette-base-typography', 'palette-base-node-fill',
+  'issue9Original', 'issue12Original', 'issue13ResponsiveToolbar', 'issue13ExportMenuFallback', 'codeRetryExport',
+  'palette-base-typography', 'palette-base-node-fill',
   'diamondAndZenUml', 'touchCanvas', 'runtimeChunkRetry',
   'disposingStalledCardReleasesQueue', 'legacyReplacementReleasesStalledDraw', 'renderingUsesOriginalPositionsAndTypes', 'recoversComplexLabelsWithoutChangingSource',
   'offCenterZoomKeepsSvgCoordinate', 'draftSurvivesRemountAndSettingsApply', 'fullscreenRetainsZoomAndBoundsAtResize',
@@ -175,6 +176,16 @@ async function run(name, test) {
   finally { await page.close(); }
 }
 
+async function pauseRuntimeRequests(page) {
+  let release;
+  const paused = new Promise((resolve) => { release = resolve; });
+  await page.route(moduleRoutes, async (route) => {
+    await paused;
+    await route.continue();
+  });
+  return release;
+}
+
 async function download(page, card, label) {
   await card.getByRole('button', { name: /^导出/ }).click();
   const pending = page.waitForEvent('download');
@@ -223,6 +234,155 @@ try {
     }
     await viewer.waitFor({ state: 'hidden' });
     return { minimumTitlebarClearance: 40, controlsClicked: controls.length };
+  });
+
+  await run('issue13ResponsiveToolbar', async (page) => {
+    const releaseRuntime = await pauseRuntimeRequests(page);
+    const card = page.locator('.dsh-mmd');
+    const pane = card.locator('.dsh-mmd-pane');
+    const bar = card.locator('.dsh-mmd-bar');
+    const previewControls = card.locator('.dsh-mmd-preview-controls');
+    const buttons = bar.locator('button:visible');
+    try {
+      await page.goto(`${origin}/retry`, { waitUntil: 'domcontentloaded' });
+      await bar.waitFor();
+      assert.equal(await previewControls.isVisible(), false);
+      assert.equal(await bar.locator('.dsh-mmd-source-action:visible').isEnabled(), true);
+      assert.equal(await bar.locator('.dsh-mmd-export').isEnabled(), true);
+    } finally {
+      releaseRuntime();
+    }
+    await pane.locator('svg').waitFor();
+    await page.waitForFunction(() => document.querySelector('link[href^="/dsh-mermaid/card.css"]')?.sheet);
+    const heights = {};
+    for (const [locale, label, narrowWidth] of [['zh-CN', '全屏', 320], ['en-US', 'Fullscreen', 360]]) {
+      await page.evaluate((value) => { document.documentElement.lang = value; }, locale);
+      await previewControls.getByRole('button', { name: label, exact: true }).waitFor();
+      for (const [width, rows] of [[790, 1], [narrowWidth, 2]]) {
+        await page.locator('article').evaluate((element, value) => { element.style.width = `${value}px`; }, width);
+        const layout = await bar.evaluate((element) => {
+          const bounds = element.getBoundingClientRect();
+          const groups = [...element.children].map((group) => group.getBoundingClientRect());
+          const controls = [...element.querySelectorAll('button')].filter((button) => button.getClientRects().length)
+            .map((button) => button.getBoundingClientRect());
+          return {
+            rows: new Set(groups.map((group) => Math.round(group.top + group.height / 2))).size,
+            withinBar: controls.every((button) => button.left >= bounds.left && button.right <= bounds.right),
+            ordered: controls.every((button, index) => index === 0 || controls[index - 1].right <= button.left
+              || controls[index - 1].bottom <= button.top),
+          };
+        });
+        assert.deepEqual(layout, { rows, withinBar: true, ordered: true }, `${locale} at ${width}px`);
+        assert.equal(await buttons.count(), 9);
+        await buttons.first().focus();
+        for (const button of (await buttons.all()).slice(1)) {
+          await page.keyboard.press('Tab');
+          assert.ok(await button.evaluate((node) => node === document.activeElement));
+        }
+        heights[`${locale}-${width}`] = (await card.boundingBox()).height;
+      }
+      assert.equal(heights[`${locale}-${narrowWidth}`] - heights[`${locale}-790`], 36);
+    }
+
+    const code = bar.locator('[data-view="code"]');
+    await code.click();
+    assert.equal(await pane.locator('svg').count(), 1);
+    assert.equal(await previewControls.isVisible(), false);
+    assert.equal(await bar.locator('.dsh-mmd-export').isEnabled(), true);
+    await bar.locator('[data-view="edit"]').click();
+    assert.ok(await card.locator('.dsh-mmd-preview .dsh-mmd-panel-head .dsh-mmd-preview-controls').isVisible());
+    assert.ok(await card.locator('.dsh-mmd-editor .dsh-mmd-panel-head').isVisible());
+    await bar.locator('[data-view="diagram"]').click();
+    assert.ok(await bar.locator('.dsh-mmd-preview-controls').isVisible());
+
+    const exportButton = bar.locator('.dsh-mmd-export');
+    await exportButton.click();
+    const menu = bar.locator('.dsh-mmd-export-list');
+    await menu.waitFor();
+    const anchor = await exportButton.boundingBox();
+    const popover = await menu.boundingBox();
+    assert.ok(popover.y >= anchor.y + anchor.height || popover.y + popover.height <= anchor.y);
+    assert.ok(Math.abs(popover.x + popover.width - anchor.x - anchor.width) <= 1);
+    await page.keyboard.press('Escape');
+    assert.ok(await exportButton.evaluate((node) => node === document.activeElement));
+    return heights;
+  });
+
+  await run('issue13ExportMenuFallback', async (page) => {
+    await page.addInitScript(() => {
+      const supports = CSS.supports.bind(CSS);
+      CSS.supports = (...args) => args[0] === 'position-area: block-end span-inline-start' ? false : supports(...args);
+    });
+    const releaseRuntime = await pauseRuntimeRequests(page);
+    const article = page.locator('article');
+    const trigger = page.locator('.dsh-mmd-export');
+    const menu = page.locator('.dsh-mmd-export-list:popover-open');
+    const waitForFrames = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const checkAlignment = async (stage) => {
+      await waitForFrames();
+      const anchor = await trigger.boundingBox();
+      const popover = await menu.boundingBox();
+      const right = anchor.x + anchor.width;
+      const offset = popover.x + popover.width - right;
+      const gap = Math.max(popover.y - anchor.y - anchor.height, anchor.y - popover.y - popover.height);
+      assert.ok(Math.abs(offset) <= 1, `${stage}: open export menu was horizontally offset by ${offset}px`);
+      assert.ok(Math.abs(gap - 4) <= 1, `${stage}: export menu gap was ${gap}px`);
+      return { right, top: anchor.y, menuWidth: popover.width, offset };
+    };
+    let before;
+    try {
+      await page.goto(`${origin}/retry`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.querySelector('link[href^="/dsh-mermaid/card.css"]')?.sheet);
+      // Neutralize native anchoring so only the JavaScript fallback positions the menu.
+      await page.addStyleTag({ content: `
+        article { width: 790px; margin-inline-start: auto; margin-inline-end: 0; }
+        .dsh-mmd-export-list {
+          position-area: none; position-visibility: always; justify-self: auto; margin-block: 0;
+        }
+      ` });
+      await trigger.click();
+      await page.waitForFunction(() => document.querySelector('.dsh-mmd-export-list:popover-open')?.style.left);
+      before = await checkAlignment('during loading');
+    } finally {
+      releaseRuntime();
+    }
+    await page.locator(readyCard).waitFor();
+    const after = await checkAlignment('after rendering');
+    assert.ok(after.right < before.right - 1, 'preview controls should move the export trigger');
+
+    await article.evaluate((node) => { node.style.width = '360px'; });
+    const narrow = await checkAlignment('after narrowing the card');
+    assert.ok(narrow.right > after.right + 1, 'the preview controls should wrap onto the next row');
+    await article.evaluate((node) => { node.style.removeProperty('width'); });
+    await checkAlignment('after widening the card');
+
+    await page.evaluate(() => { document.documentElement.lang = 'en-US'; });
+    await page.getByRole('button', { name: 'Export', exact: true }).waitFor();
+    const english = await checkAlignment('after switching language');
+    assert.ok(Math.abs(english.menuWidth - after.menuWidth) > 1, 'the translation should change the menu width');
+
+    await article.evaluate((node) => { node.style.marginTop = '72px'; });
+    const shifted = await checkAlignment('after shifting the card vertically');
+    assert.ok(shifted.top > english.top + 1);
+
+    await trigger.evaluate((node) => {
+      const getRect = node.getBoundingClientRect.bind(node);
+      node.exportGeometryReads = 0;
+      node.getBoundingClientRect = () => {
+        node.exportGeometryReads += 1;
+        return getRect();
+      };
+    });
+    const geometryReads = () => trigger.evaluate((node) => node.exportGeometryReads);
+    await waitForFrames();
+    assert.ok(await geometryReads() > 0, 'the open menu should track the trigger');
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    assert.ok(await trigger.evaluate((node) => node === document.activeElement));
+    const readsAfterClose = await geometryReads();
+    await waitForFrames();
+    assert.equal(await geometryReads(), readsAfterClose, 'tracking should stop when the menu closes');
+    return { rendering: after.offset, narrowing: narrow.offset, language: english.offset, verticalShift: shifted.offset };
   });
 
   await run('issue6TooltipOverflow', async (page) => {

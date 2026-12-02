@@ -8,10 +8,13 @@ test('renders localized accessible cards and recovers from errors', async () => 
   try {
     await wait(1_100);
     const card = document.querySelector('.dsh-mmd');
+    const previewControls = card?.querySelector('.dsh-mmd-preview-controls');
     assert.ok(card, 'a Mermaid card should be inserted');
     assert.equal(card.dataset.state, 'ok');
     assert.equal(card.querySelector('.dsh-mmd-label'), null);
     assert.equal(card.querySelector('[role="status"]')?.textContent, 'Mermaid 图已渲染。');
+    assert.equal(previewControls.parentElement.className, 'dsh-mmd-bar');
+    assert.equal(window.getComputedStyle(previewControls).display, 'flex');
     const svg = card.querySelector('.dsh-mmd-pane svg');
     assert.equal(svg?.getAttribute('role'), 'img');
     assert.equal(svg?.querySelector('title')?.textContent, 'Mermaid flowchart 图');
@@ -34,12 +37,14 @@ test('renders localized accessible cards and recovers from errors', async () => 
     assert.equal(exportMenu.getAttribute('popover'), 'auto');
     assert.deepEqual([...exportMenu.children].map((button) => button.textContent), ['下载 SVG', '下载 PNG', '下载 PNG（主题背景）', '下载 .mmd']);
     assert.equal(svgButton.disabled, false);
-    assert.equal(window.getComputedStyle(fullscreenButton.closest('.dsh-mmd-preview')).display, 'none');
+    assert.equal(card.querySelector('.dsh-mmd-pane svg'), svg);
+    assert.equal(window.getComputedStyle(previewControls).display, 'none');
     assert.equal(card.querySelector('.dsh-mmd-feedback').parentElement, card);
     diagramButton.click();
     assert.equal(card.dataset.view, 'diagram');
     assert.equal(diagramButton.getAttribute('aria-pressed'), 'true');
     assert.equal(fullscreenButton.parentElement.getAttribute('aria-label'), '图形查看工具');
+    assert.equal(window.getComputedStyle(previewControls).display, 'flex');
     assert.equal(card.querySelector('.dsh-mmd-error-actions').hidden, true);
 
     editButton.click();
@@ -50,6 +55,8 @@ test('renders localized accessible cards and recovers from errors', async () => 
     assert.notEqual(window.getComputedStyle(card.querySelector('.dsh-mmd-pane')).display, 'none');
     assert.equal(card.querySelector('.dsh-mmd-editor .dsh-mmd-panel-head').textContent, 'Mermaid 源码恢复原文');
     assert.equal(card.querySelector('.dsh-mmd-preview-label').textContent, '图形预览');
+    assert.equal(previewControls.parentElement, card.querySelector('.dsh-mmd-preview .dsh-mmd-panel-head'));
+    assert.equal(window.getComputedStyle(previewControls).display, 'flex');
 
     document.documentElement.lang = 'en-US';
     await wait(10);
@@ -66,6 +73,7 @@ test('renders localized accessible cards and recovers from errors', async () => 
     const invalidCard = invalid.pre.previousElementSibling;
     assert.equal(invalidCard?.dataset.state, 'error');
     assert.equal(invalidCard?.dataset.view, 'diagram');
+    assert.equal(window.getComputedStyle(invalidCard.querySelector('.dsh-mmd-preview-controls')).display, 'none');
     assert.match(invalidCard?.querySelector('.dsh-mmd-error')?.textContent || '', /渲染失败/);
     assert.equal(invalidCard?.querySelector('.dsh-mmd-retry').hidden, true);
     assert.equal(invalidCard?.querySelector('.dsh-mmd-error-actions').hidden, false);

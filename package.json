@@ -1,6 +1,6 @@
 {
   "name": "dsh-mermaid",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Render and edit Mermaid code blocks in DeepSeek Harness with diagram, code, and inline editor views.",
   "author": {
     "name": "Mrmo072",

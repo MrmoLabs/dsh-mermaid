@@ -59,6 +59,7 @@ await build({
   outfile: 'lib/client.js',
   bundle: true,
   minify: true,
+  charset: 'utf8',
   platform: 'browser',
   format: 'cjs',
   target: ['chrome120'],

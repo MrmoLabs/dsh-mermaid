@@ -20,7 +20,8 @@ test('browser bundle registers dsh-mermaid and its real runtime respects the doc
   const chunks = await Promise.all(chunkNames.map((name) => readFile(`lib/mermaid-chunks/${name}`)));
   assert.ok(chunks.some((chunk) => chunk.includes(`"${katexVersion}"`)), 'the browser runtime must embed the pinned KaTeX');
   const runtimeRevision = createHash('sha256').update(runtime).digest('hex').slice(0, 12);
-  assert.ok(bundle.length < 50_000, `client bootstrap unexpectedly grew to ${bundle.length} bytes`);
+  const bundleBytes = Buffer.byteLength(bundle);
+  assert.ok(bundleBytes < 50_000, `client bootstrap unexpectedly grew to ${bundleBytes} bytes`);
   assert.ok(runtime.length < 100_000 && chunks.some((chunk) => chunk.length > 100_000), 'the browser entry and heavy diagram modules must be split');
   assert.match(bundle, /\/dsh-mermaid\/runtime/);
   assert.ok(bundle.includes(runtimeRevision), 'client bootstrap has a stale runtime revision');

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.3] - 2026-12-02
+
+- Combine diagram controls with copy and export in the top toolbar when the card has room. Wrap controls on narrow cards and keep edit controls beside the preview.
+- Keep the export menu aligned with its button when the preview loads, the card reflows, or the language changes.
+- Update the WebSocket dependency used by the test suite to `ws` 8.23.1.
+
 ## [0.5.2] - 2026-11-21
 
 - Recover more unquoted flowchart labels in nodes, subgraphs, and links while preserving their text, shapes, endpoints, and original source. Keep double quotes visible in pure SVG labels.
