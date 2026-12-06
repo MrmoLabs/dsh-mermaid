@@ -21,7 +21,7 @@ const smokeCases = args[0] === '--smoke' ? new Set([
   'recoversAdditionalFlowchartShapesAndEdges',
   'recoversLiteralRectangleLabels',
   'reportsInvalidGanttTaskEnds', 'emptyPieAndJourney', 'untaggedDiagramLeavesOrdinaryCodeAlone', 'diagramLayoutOverrides',
-  'flowchartSizingCompatibility',
+  'flowchartSizingCompatibility', 'scopedThemeBackgrounds',
 ]) : null;
 const [playwrightModule, executablePath] = smokeCases ? args.slice(1) : args;
 const { chromium } = await import(playwrightModule ? pathToFileURL(resolve(playwrightModule)).href : 'playwright-core');
@@ -89,6 +89,19 @@ const flowchartSizingSources = [
   'flowchart LR\nA[接收] --> B[检查] --> C[完成]',
   'flowchart LR\nA[分析任务输入和用户配置，并把需要人工确认的结果写入待处理清单] --> B[完成]',
 ];
+const scopedThemeSamples = {
+  light: [
+    ['---\nconfig:\n  flowchart:\n    theme: dark\n---\n' + basic, '#000'],
+    ['%%{init: {"flowchart":{"theme":"base"},"themeVariables":{"darkMode":true}}}%%\n' + basic, '#000'],
+    ['---\nconfig:\n  class:\n    theme: neo-dark\n---\nclassDiagram\nAnimal <|-- Dog', '#000'],
+    [basic, '#fff'],
+  ],
+  dark: [
+    ['---\nconfig:\n  theme: dark\n  flowchart:\n    theme: default\n---\n' + basic, '#fff'],
+    ['---\nconfig:\n  usecase:\n    theme: default\n---\nusecase-beta\nactor Reader\nReader --> Borrow', '#fff'],
+    [basic, '#000'],
+  ],
+};
 const fixtures = {
   '/retry': codeBlock(basic),
   '/layout-elk': codeBlock('---\nconfig:\n  layout: elk\n---\n' + basic),
@@ -154,6 +167,8 @@ const fixtures = {
   '/offscreen': Array.from({ length: 15 }, (_, index) => codeBlock(`flowchart LR\nA[Node ${index}]-->B`) + '<div style="height:450px"></div>').join(''),
   '/geometry': `<div style="width:480px">${[wide, journey, '---\ntitle: Only a title\n---\nflowchart LR', 'xychart-beta\n x-axis [a,b,c]\n y-axis 0 --> 10\n bar [1,3,5]'].map(codeBlock).join('')}${codeBlock('flowchart LR\nInvisible --> B')}<div hidden>${codeBlock('flowchart LR\nWasHidden --> B')}</div></div>`,
   '/palette': codeBlock('sequenceDiagram\n Alice->>Bob: Message') + codeBlock(basic),
+  '/scoped-theme-light': scopedThemeSamples.light.map(([source]) => codeBlock(source)).join(''),
+  '/scoped-theme-dark': scopedThemeSamples.dark.map(([source]) => codeBlock(source)).join(''),
   '/palette-node-text-override': codeBlock('---\nconfig:\n  theme: base\n  themeVariables:\n    primaryTextColor: "#0055aa"\n---\n' + basic) + codeBlock(basic),
   '/math': codeBlock('flowchart LR\nA["$$x^2+1$$"]-->B'),
   '/expanded-compat': codeBlock('flowchart LR\nA{Check(input)?} --> B') + '<div style="height:1600px"></div>'
@@ -222,6 +237,19 @@ async function download(page, card, label) {
   await card.getByRole('button', { name: label, exact: true }).click();
   const file = await pending;
   return { name: file.suggestedFilename(), bytes: await readFile(await file.path()) };
+}
+
+function pngCorner(page, file) {
+  return page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const color = [...context.getImageData(0, 0, 1, 1).data];
+    image.close();
+    return color;
+  }, file.bytes.toString('base64'));
 }
 
 function contrastRatio(first, second) {
@@ -1277,24 +1305,14 @@ try {
     assert.equal(svg.name, source.name.replace('.mmd', '.svg'));
     const png = await download(page, card, '下载 PNG');
     const light = await download(page, card, '下载 PNG（主题背景）');
-    const corner = (file) => page.evaluate(async (base64) => {
-      const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
-      const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-      const canvas = document.createElement('canvas');
-      const context = canvas.getContext('2d');
-      context.drawImage(image, 0, 0);
-      const color = [...context.getImageData(0, 0, 1, 1).data];
-      image.close();
-      return color;
-    }, file.bytes.toString('base64'));
-    assert.equal((await corner(png))[3], 0);
-    assert.deepEqual(await corner(light), [255, 255, 255, 255]);
+    assert.equal((await pngCorner(page, png))[3], 0);
+    assert.deepEqual(await pngCorner(page, light), [255, 255, 255, 255]);
     assert.equal(light.name, png.name.replace('.png', '-background.png'));
     const next = await download(page, page.locator('.dsh-mmd').nth(1), '下载 .mmd');
     assert.notEqual(next.name, source.name);
     await page.evaluate(() => document.body.setAttribute('data-ds-dark-theme', ''));
     await page.waitForFunction(() => document.querySelector('.dsh-mmd').dataset.state === 'ok');
-    assert.deepEqual(await corner(await download(page, card, '下载 PNG（主题背景）')), [0, 0, 0, 255]);
+    assert.deepEqual(await pngCorner(page, await download(page, card, '下载 PNG（主题背景）')), [0, 0, 0, 255]);
     return true;
   });
 
@@ -1431,6 +1449,42 @@ try {
     assert.equal((await nodePaint(cards.nth(1).locator('.dsh-mmd-pane'))).text, 'rgb(51, 51, 51)');
     measurements.perDiagramOverridePreserved = true;
     return measurements;
+  });
+
+  await run('scopedThemeBackgrounds', async (page) => {
+    await page.addInitScript(() => {
+      const dark = new URL(location.href).pathname.endsWith('-dark');
+      document.addEventListener('DOMContentLoaded', () => document.body.toggleAttribute('data-ds-dark-theme', dark), { once: true });
+    });
+    const backgroundOf = (locator) => locator.evaluate((node) => node.style.getPropertyValue('--dsh-mmd-diagram-background'));
+    for (const [host, samples] of Object.entries(scopedThemeSamples)) {
+      await page.goto(`${origin}/scoped-theme-${host}`);
+      const cards = page.locator('.dsh-mmd');
+      for (const [index, [, expected]] of samples.entries()) {
+        const card = cards.nth(index);
+        await card.scrollIntoViewIfNeeded();
+        const pane = card.locator('.dsh-mmd-pane');
+        await pane.locator('svg').waitFor();
+        assert.equal(await backgroundOf(pane), expected, `${host} diagram ${index}`);
+      }
+
+      const card = cards.first();
+      const background = samples[0][1];
+      await card.getByRole('button', { name: '全屏', exact: true }).click();
+      assert.equal(await backgroundOf(page.locator('.dsh-mmd-viewer-viewport')), background);
+      await page.keyboard.press('Escape');
+
+      const channel = background === '#000' ? 0 : 255;
+      const svg = await download(page, card, '下载 SVG');
+      const exportedBackground = await page.evaluate((markup) => {
+        const root = new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement;
+        return root.style.backgroundColor;
+      }, svg.bytes.toString('utf8'));
+      assert.equal(exportedBackground, `rgb(${channel}, ${channel}, ${channel})`);
+      const png = await download(page, card, '下载 PNG（主题背景）');
+      assert.deepEqual(await pngCorner(page, png), [channel, channel, channel, 255]);
+    }
+    return true;
   });
 
   await run('pngLimitsAndFailure', async (page) => {

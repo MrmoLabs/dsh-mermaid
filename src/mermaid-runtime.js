@@ -11,6 +11,7 @@ export { supersedeRender } from './render-scheduling.js';
 export { applyDiagramPalette, ensureSvgAccessibility, hasFiniteSvgGeometry, hasSvgContent, localizeGeneratedSvgTitle, prepareSvgPreview, serializeSvg } from './svg.js';
 
 const FLOWCHART_HEADER = /^(?:flowchart|graph)\b/;
+const DARK_THEMES = new Set(['dark', 'neo-dark', 'redux-dark', 'redux-dark-color']);
 
 function sourceLine(source, parserLine) {
   const original = source.replace(/\r\n?/g, '\n');
@@ -146,16 +147,34 @@ function recoverFlowchartSource(source, error, originalSource) {
   return normalized.length <= config.maxTextSize ? { source: normalized, marker } : null;
 }
 
+function diagramBackground() {
+  const { theme, themeVariables } = mermaid.mermaidAPI.getConfig();
+  const dark = DARK_THEMES.has(theme) || (theme === 'base' && themeVariables?.darkMode === true);
+  return dark ? '#000' : '#fff';
+}
+
 async function renderInContainer(id, source, signal) {
   signal?.throwIfAborted();
   const container = document.createElement('div');
   container.setAttribute('aria-hidden', 'true');
   container.style.cssText = 'position:absolute;inset:0 auto auto 0;width:100%;height:0;overflow:hidden;visibility:hidden;pointer-events:none';
   document.body.append(container);
-  const cleanup = () => container.remove();
+  let background;
+  // Mermaid applies the diagram's theme before mounting its SVG and clears that scope when render ends.
+  const observer = new document.defaultView.MutationObserver(() => {
+    if (!container.firstElementChild) return;
+    background = diagramBackground();
+    observer.disconnect();
+  });
+  const cleanup = () => {
+    observer.disconnect();
+    container.remove();
+  };
+  observer.observe(container, { childList: true });
   signal?.addEventListener('abort', cleanup, { once: true });
   try {
-    return await mermaid.render(id, source, container);
+    const result = await mermaid.render(id, source, container);
+    return { ...result, background: background ?? diagramBackground() };
   } finally {
     signal?.removeEventListener('abort', cleanup);
     cleanup();
@@ -183,9 +202,7 @@ async function renderMermaid(id, source, signal, streaming = false) {
         }
       }
       const result = await renderInContainer(id, input, signal);
-      const { theme, themeVariables } = mermaid.mermaidAPI.getConfig();
-      const dark = theme === 'dark' || (theme === 'base' && themeVariables?.darkMode === true);
-      return { ...result, svg: restoreFlowchartQuotes(result.svg, quoteMarker), background: dark ? '#000' : '#fff' };
+      return { ...result, svg: restoreFlowchartQuotes(result.svg, quoteMarker) };
     } catch (error) {
       signal?.throwIfAborted();
       if (isMermaidSourceError(error)) throw error;
