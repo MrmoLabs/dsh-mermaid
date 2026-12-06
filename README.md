@@ -132,7 +132,7 @@ Invalid structure falls back to the complete `auto + classic` default and leaves
 
 For per-diagram exceptions, use native Mermaid frontmatter in **Edit**, as in the [single-diagram example](docs/examples/single-diagram-style.mmd). Legacy `%%{init: ...}%%` remains supported. Prefer one declaration mechanism. Per-diagram `themeVariables` use native Mermaid variables directly, without the plugin's common/light/dark groups. Copy and .mmd preserve the original source without inherited global values; Reset restores only the message source.
 
-The plugin uses Mermaid 12.4.1 and keeps Dagre as the default for flowcharts, state diagrams, class diagrams, ER diagrams, and requirement diagrams. For a supported diagram, set `config.layout` to `elk`, `grid`, or `layered` in its frontmatter to choose another layout.
+The plugin uses Mermaid 12.4.1 and keeps Dagre as the default for flowcharts, state diagrams, class diagrams, ER diagrams, and requirement diagrams. Flowcharts also keep the Mermaid 11 defaults for minimum node width and label wrapping. A diagram can override these sizing options in `config.flowchart` or choose a supported `config.layout` such as `elk`, `grid`, or `layered` in its frontmatter.
 
 Diagrams read their snapshot from the same-origin read-only `/dsh-mermaid/config.json` endpoint. The tested host serves this static route with anonymous HTTP 200 and no CORS headers; do not store secrets in style variables. The native form saves through the host's existing authenticated settings service.
 

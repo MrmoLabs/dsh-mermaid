@@ -21,6 +21,7 @@ const smokeCases = args[0] === '--smoke' ? new Set([
   'recoversAdditionalFlowchartShapesAndEdges',
   'recoversLiteralRectangleLabels',
   'reportsInvalidGanttTaskEnds', 'emptyPieAndJourney', 'untaggedDiagramLeavesOrdinaryCodeAlone', 'diagramLayoutOverrides',
+  'flowchartSizingCompatibility',
 ]) : null;
 const [playwrightModule, executablePath] = smokeCases ? args.slice(1) : args;
 const { chromium } = await import(playwrightModule ? pathToFileURL(resolve(playwrightModule)).href : 'playwright-core');
@@ -84,6 +85,10 @@ const issue1 = 'this is not a diagram';
 const wide = `flowchart LR\n${Array.from({ length: 18 }, (_, n) => `N${n}[Node ${n + 1}]`).join(' --> ')}`;
 const journey = 'journey\n title A long project title\n section Plan\n First step: 5: Alex\n Second step: 3: Alex';
 const codeBlock = (source) => `<pre><code class="language-mermaid">${source.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</code></pre>`;
+const flowchartSizingSources = [
+  'flowchart LR\nA[接收] --> B[检查] --> C[完成]',
+  'flowchart LR\nA[分析任务输入和用户配置，并把需要人工确认的结果写入待处理清单] --> B[完成]',
+];
 const fixtures = {
   '/retry': codeBlock(basic),
   '/layout-elk': codeBlock('---\nconfig:\n  layout: elk\n---\n' + basic),
@@ -94,6 +99,11 @@ const fixtures = {
   '/layout-er': codeBlock('erDiagram\nCUSTOMER ||--o{ ORDER : places'),
   '/layout-requirement': codeBlock('requirementDiagram\nrequirement test_req {\n id: 1\n text: Check\n risk: low\n verifymethod: test\n}'),
   '/layout-mindmap': codeBlock('mindmap\n  Root\n    Child'),
+  '/flowchart-sizing': flowchartSizingSources.flatMap((source) => [
+    source,
+    '---\nconfig:\n  flowchart:\n    minNodeWidth: 0\n    wrappingWidth: 200\n---\n' + source,
+    '---\nconfig:\n  flowchart:\n    minNodeWidth: 120\n    wrappingWidth: 120\n---\n' + source,
+  ]).map((source) => '<div style="width:360px">' + codeBlock(source) + '</div>').join(''),
   '/draft-navigation': '<section data-conversation-session="session-one"><div data-chat-flow-key="message-1">'
     + ('<div data-slot="conversation.chat.markdown.fence">' + codeBlock(basic) + '</div>').repeat(2) + '</div></section>',
   '/dark-zenuml': codeBlock('zenuml\nAlice->Bob: Message'),
@@ -1017,6 +1027,29 @@ try {
         .flatMap(({ name }) => new URL(name).pathname.match(/\/mermaid-chunks\/(dagre|elk|grid|render|cose-bilkent)-/)?.[1] ?? []));
       assert.deepEqual(loadedLayouts, [chunk], path);
     }
+    return true;
+  });
+
+  await run('flowchartSizingCompatibility', async (page) => {
+    await page.goto(origin + '/flowchart-sizing');
+    const cards = page.locator('.dsh-mmd');
+    await cards.last().waitFor();
+    assert.equal(await cards.count(), 6);
+    const sizes = [];
+    for (const card of await cards.all()) {
+      await card.scrollIntoViewIfNeeded();
+      sizes.push(await card.locator('.dsh-mmd-pane > svg').evaluate((svg) => ({
+        height: svg.viewBox.baseVal.height,
+        nodeWidths: [...svg.querySelectorAll('g.node > rect')].map((node) => node.getBBox().width),
+        overflow: svg.parentElement.scrollWidth - svg.parentElement.clientWidth,
+      })));
+    }
+    const [short, shortLegacy, shortOverride, long, longLegacy, longOverride] = sizes;
+    assert.deepEqual(short, shortLegacy);
+    assert.equal(short.overflow, 0);
+    assert.ok(shortOverride.overflow > 0);
+    assert.deepEqual(long, longLegacy);
+    assert.ok(longOverride.height > long.height);
     return true;
   });
 

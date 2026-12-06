@@ -132,7 +132,7 @@ flowchart LR
 
 单图例外请在**编辑**视图使用 Mermaid 原生 frontmatter，参见[单图样式示例](docs/examples/single-diagram-style.mmd)。保留 `%%{init: ...}%%` 兼容，推荐两者只选一种。单图 `themeVariables` 直接写 Mermaid 变量。复制和 .mmd 下载保留原文，重置只恢复消息源码。
 
-插件使用 Mermaid 12.4.1。流程图、状态图、类图、ER 图和需求图默认沿用 Dagre。图类型支持时，可在该图的 frontmatter 中将 `config.layout` 设为 `elk`、`grid` 或 `layered`。
+插件使用 Mermaid 12.4.1。流程图、状态图、类图、ER 图和需求图默认沿用 Dagre。流程图的最小节点宽度和标签换行宽度也沿用 Mermaid 11 的默认值。可在单图 frontmatter 中通过 `config.flowchart` 覆盖尺寸，或通过 `config.layout` 选择该图类型支持的 `elk`、`grid` 或 `layered` 布局。
 
 配置来自同源只读 `/dsh-mermaid/config.json`，无额外持久化层。目标宿主对此类静态路由的匿名请求返回 200，未开放 CORS；不要把密码等敏感信息写入样式变量。原生表单通过宿主已有的认证设置服务保存。
 
