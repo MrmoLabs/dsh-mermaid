@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+- Upgrade the bundled renderer to Mermaid 12.4.1 and pin DOMPurify to 3.5.1. Keep Dagre as the default for existing diagram types that switched to ELK upstream.
+- Recognize unlabelled UML use case and Agentflow diagrams.
+
 ## [0.5.3] - 2026-12-02
 
 - Combine diagram controls with copy and export in the top toolbar when the card has room. Wrap controls on narrow cards and keep edit controls beside the preview.

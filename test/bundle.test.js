@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
@@ -15,10 +16,16 @@ test('browser bundle registers dsh-mermaid and its real runtime respects the doc
 
   const bundle = await readFile('lib/client.js', 'utf8');
   const runtime = await readFile('lib/mermaid-runtime.js');
+  const dompurifyVersion = JSON.parse(await readFile('node_modules/dompurify/package.json', 'utf8')).version;
   const katexVersion = JSON.parse(await readFile('node_modules/katex/package.json', 'utf8')).version;
   const chunkNames = (await readdir('lib/mermaid-chunks')).filter((name) => name.endsWith('.js'));
   const chunks = await Promise.all(chunkNames.map((name) => readFile(`lib/mermaid-chunks/${name}`)));
+  assert.ok(chunks.some((chunk) => chunk.includes(`"${dompurifyVersion}"`)), 'the browser runtime must embed the pinned DOMPurify');
   assert.ok(chunks.some((chunk) => chunk.includes(`"${katexVersion}"`)), 'the browser runtime must embed the pinned KaTeX');
+  const requireFromMermaid = createRequire(import.meta.resolve('mermaid'));
+  const elkLicense = await readFile(requireFromMermaid.resolve('elkjs/LICENSE.md'), 'utf8');
+  const packagedElkLicense = await readFile('lib/elkjs-LICENSE.txt', 'utf8');
+  assert.ok(packagedElkLicense.endsWith(elkLicense), 'the distribution must include the upstream ELK license');
   const runtimeRevision = createHash('sha256').update(runtime).digest('hex').slice(0, 12);
   const bundleBytes = Buffer.byteLength(bundle);
   assert.ok(bundleBytes < 50_000, `client bootstrap unexpectedly grew to ${bundleBytes} bytes`);

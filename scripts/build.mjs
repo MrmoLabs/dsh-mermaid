@@ -1,6 +1,7 @@
 import { build } from 'esbuild';
 import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CSS } from '../src/styles.js';
@@ -22,7 +23,10 @@ const runtimeBuild = await build({
   target: ['chrome120'],
   legalComments: 'external',
   // Source builds also run inside pnpm profiles where dependency overrides are root-only.
-  alias: { katex: fileURLToPath(import.meta.resolve('katex')) },
+  alias: {
+    dompurify: fileURLToPath(import.meta.resolve('dompurify')),
+    katex: fileURLToPath(import.meta.resolve('katex')),
+  },
 });
 
 const runtimeOutputs = Object.keys(runtimeBuild.metafile.outputs)
@@ -42,6 +46,10 @@ if (!runtimeOutputs.includes('mermaid-runtime.js.LEGAL.txt')) {
 const runtimeBundle = await readFile('lib/mermaid-runtime.js');
 const runtimeRevision = createHash('sha256').update(runtimeBundle).digest('hex').slice(0, 12);
 const mermaidVersion = JSON.parse(await readFile('node_modules/mermaid/package.json', 'utf8')).version;
+const requireFromMermaid = createRequire(import.meta.resolve('mermaid'));
+const { version: elkVersion } = JSON.parse(await readFile(requireFromMermaid.resolve('elkjs/package.json'), 'utf8'));
+const elkLicense = await readFile(requireFromMermaid.resolve('elkjs/LICENSE.md'), 'utf8');
+await writeFile('lib/elkjs-LICENSE.txt', `elkjs ${elkVersion}\nSource: https://github.com/kieler/elkjs\nEclipse Layout Kernel: https://github.com/eclipse-elk/elk\n\n${elkLicense}`);
 
 await build({
   entryPoints: ['src/settings-runtime.js'], outfile: 'lib/settings-runtime.js',

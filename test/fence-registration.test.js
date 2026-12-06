@@ -26,7 +26,11 @@ test('native fence wildcard recognizes unlabelled Mermaid and preserves other fe
   } }, () => react, () => {}, (value) => active.push(value));
   assert.deepEqual([...layers.keys()], [undefined, 'mermaid', 'mermaidjs', 'mmd']);
   const source = { code: 'flowchart LR\nA-->B', streaming: true, children: 'host-source' };
-  assert.deepEqual(layers.get(undefined)(source), { type: layers.get('mermaid'), props: source });
+  for (const code of [source.code, 'usecase-beta\nactor Reader\nReader --> Borrow', 'agentflow TB\nA-->B', 'agentflow-beta TB\nA-->B']) {
+    const props = { ...source, code };
+    assert.deepEqual(layers.get(undefined)(props), { type: layers.get('mermaid'), props });
+    assert.equal(layers.get(undefined)({ ...props, lang: 'text' }), 'host-source');
+  }
   const withDirective = { ...source, code: '%%{init: {"theme":"neutral"}}%% ' + source.code };
   assert.deepEqual(layers.get(undefined)(withDirective), { type: layers.get('mermaid'), props: withDirective });
   assert.equal(layers.get(undefined)({ ...source, lang: 'javascript' }), 'host-source');

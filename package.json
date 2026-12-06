@@ -64,14 +64,16 @@
     "@deepseek-ai/schemastery": "3.19.0",
     "@mermaid-js/mermaid-zenuml": "1.0.1",
     "dayjs": "1.11.23",
+    "dompurify": "3.5.1",
     "esbuild": "0.28.2",
     "happy-dom": "21.0.4",
     "katex": "0.18.2",
-    "mermaid": "11.17.0",
+    "mermaid": "12.4.1",
     "playwright-core": "1.61.1"
   },
   "overrides": {
     "mermaid": {
+      "dompurify": "$dompurify",
       "katex": "$katex"
     }
   },

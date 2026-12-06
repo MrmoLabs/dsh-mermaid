@@ -27,6 +27,22 @@ await writeFile(join(profile, 'cordis.patch.yml'), [
 ].join('\n'), 'utf8');
 
 const fence = String.fromCharCode(96).repeat(3);
+const paritySources = [
+  ['Flowchart', (label) => `flowchart LR\nA["${label}"] --> B`],
+  ['UseCase', (label) => `usecase-beta\nactor Tester\nAction("${label}")\nTester --> Action`],
+  ['Agentflow', (label) => `agentflow TB\nrequest["${label}"] --> review["Review"]`],
+];
+const parityForms = [
+  ['Tagged', true, (source) => `${fence}mermaid\n${source}\n${fence}`],
+  ['Unlabelled', true, (source) => `${fence}\n${source}\n${fence}`],
+  ['Indented', true, (source) => source.split('\n').map((line) => '    ' + line).join('\n')],
+  ['TextFence', false, (source) => `${fence}text\n${source}\n${fence}`],
+  ['Paragraph', false, (source) => source],
+];
+const parityFixtures = paritySources.flatMap(([type, source]) => parityForms.map(([form, renders, wrap]) => {
+  const label = `MermaidParity${type}${form}`;
+  return { label, renders, markdown: wrap(source(label)) };
+}));
 const cases = {
   pause: { first: `${fence}mermaid\nflowchart LR\nPauseFixture -->`, last: `Continued\n${fence}` },
   progressive: {
@@ -37,6 +53,7 @@ const cases = {
   cancel: { first: `${fence}mermaidjs\nflowchart LR\nCancelFixture -->`, last: `ShouldNeverAppear\n${fence}` },
   limit: { first: `${fence}mmd\nflowchart LR\nLimitFixture -->`, stop: 'max_tokens' },
   'draft-scope': { first: `${fence}mermaid\nflowchart LR\nDraftScopeFixture --> Original\n${fence}` },
+  'diagram-parity': { first: parityFixtures.map(({ markdown }) => markdown).join('\n\n') },
   replay: {
     first: [
       `${fence}\nflowchart LR\nUntaggedFixture --> Done\n${fence}`,
@@ -63,7 +80,7 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) chunks.push(chunk);
     const input = JSON.parse(Buffer.concat(chunks).toString());
     const lastUserMessage = input.messages?.findLast(({ role }) => role === 'user');
-    const scenario = JSON.stringify(lastUserMessage || {}).match(/mermaid-acceptance-(pause|progressive|busy|cancel|limit|replay|draft-scope)/)?.[1];
+    const scenario = JSON.stringify(lastUserMessage || {}).match(/mermaid-acceptance-(pause|progressive|busy|cancel|limit|replay|draft-scope|diagram-parity)/)?.[1];
     modelScenarios.add(scenario);
     const sample = cases[scenario] || { first: 'Local fixture' };
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
@@ -258,6 +275,20 @@ try {
   await page.reload();
   await checkReplay();
 
+  await prompt('diagram-parity');
+  await page.getByText(parityFixtures.at(-1).label, { exact: false }).last().waitFor();
+  for (const { label, renders } of parityFixtures) {
+    const matches = page.locator('.dsh-mmd').filter({ hasText: label });
+    if (renders) {
+      await matches.first().scrollIntoViewIfNeeded();
+      await matches.locator('svg').filter({ hasText: label }).waitFor();
+      assert.equal(await matches.getAttribute('data-state'), 'ok', label);
+    } else {
+      await page.getByText(label, { exact: false }).first().waitFor({ state: 'attached' });
+      assert.equal(await matches.count(), 0, label);
+    }
+  }
+
   const newChat = page.getByRole('button', { name: /^(新建会话|New chat)$/i }).first();
   async function openDraftScope() {
     const previous = await page.locator('[data-conversation-session]:visible').first().getAttribute('data-conversation-session');
@@ -284,7 +315,7 @@ try {
   assert.notEqual(firstScope.session, secondScope.session);
   assert.equal(await secondDraftCard.locator('textarea').inputValue(), 'flowchart LR\nDraftScopeFixture --> Original');
   assert.match(await secondDraftCard.locator('svg').textContent(), /Original/);
-  console.log(JSON.stringify({ host: 'DSH Desktop bundled host', pauseMs: 1250, progressive: true, retainedPreview: true, stopped: true, truncated: true, replayed: true, untagged: true, componentFallback: true, cardRetry: true, streamingFullscreen: true, busyDraws, sessionDraftIsolation: true, sameMessageKey: firstScope.message === secondScope.message }));
+  console.log(JSON.stringify({ host: 'DSH Desktop bundled host', pauseMs: 1250, progressive: true, retainedPreview: true, stopped: true, truncated: true, replayed: true, untagged: true, diagramParity: parityFixtures.length, componentFallback: true, cardRetry: true, streamingFullscreen: true, busyDraws, sessionDraftIsolation: true, sameMessageKey: firstScope.message === secondScope.message }));
 } finally {
   for (const scenario of gates.keys()) openGate(scenario);
   await browser?.close();

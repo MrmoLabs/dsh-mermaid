@@ -48,6 +48,7 @@ test('recognizes additional diagram headers without treating ambiguous info as a
   for (const type of ['C4Context', 'C4Container', 'C4Component', 'C4Dynamic', 'C4Deployment',
     'block-beta', 'packet-beta', 'kanban', 'radar-beta', 'treemap-beta', 'swimlane-beta', 'eventmodeling',
     'treeView-beta', 'ishikawa-beta', 'venn-beta', 'wardley-beta', 'cynefin-beta',
+    'usecase-beta', 'agentflow', 'agentflow-beta',
     'railroad-beta', 'railroad-ebnf-beta', 'railroad-abnf-beta', 'railroad-peg-beta']) {
     assert.equal(isMermaidSource('%% note\n' + type + '\n  content'), true, type);
   }

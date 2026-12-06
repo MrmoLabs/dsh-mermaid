@@ -10,6 +10,7 @@ const MERMAID_TYPES = new Set([
   'block', 'block-beta', 'packet', 'packet-beta', 'architecture-beta', 'sankey-beta', 'xychart-beta', 'zenuml',
   'kanban', 'radar-beta', 'treemap-beta', 'swimlane-beta', 'eventmodeling', 'treeView-beta',
   'ishikawa-beta', 'venn-beta', 'wardley-beta', 'cynefin-beta',
+  'usecase-beta', 'agentflow', 'agentflow-beta',
   'railroad-beta', 'railroad-ebnf-beta', 'railroad-abnf-beta', 'railroad-peg-beta',
 ]);
 

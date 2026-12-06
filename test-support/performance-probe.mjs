@@ -12,7 +12,10 @@ assert.ok(playwrightModule, 'Pass the installed Playwright module and optional C
 const { chromium } = await import(pathToFileURL(resolve(playwrightModule)).href);
 const single = baseline ? await readFile(baseline) : (await build({
   entryPoints: ['src/mermaid-runtime.js'], write: false, bundle: true, minify: true, platform: 'browser', format: 'esm',
-  target: 'chrome120', alias: { katex: fileURLToPath(import.meta.resolve('katex')) },
+  target: 'chrome120', alias: {
+    dompurify: fileURLToPath(import.meta.resolve('dompurify')),
+    katex: fileURLToPath(import.meta.resolve('katex')),
+  },
 })).outputFiles[0].contents;
 const client = await readFile('lib/client.js');
 const routes = new Map();

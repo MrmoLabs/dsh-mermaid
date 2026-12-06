@@ -20,7 +20,7 @@ const smokeCases = args[0] === '--smoke' ? new Set([
   'rejectsInvalidSvgGeometry', 'preservesQuotesInPureSvgLabels', 'reportsMissingSeriesAndParserLocations',
   'recoversAdditionalFlowchartShapesAndEdges',
   'recoversLiteralRectangleLabels',
-  'reportsInvalidGanttTaskEnds', 'emptyPieAndJourney',
+  'reportsInvalidGanttTaskEnds', 'emptyPieAndJourney', 'untaggedDiagramLeavesOrdinaryCodeAlone', 'diagramLayoutOverrides',
 ]) : null;
 const [playwrightModule, executablePath] = smokeCases ? args.slice(1) : args;
 const { chromium } = await import(playwrightModule ? pathToFileURL(resolve(playwrightModule)).href : 'playwright-core');
@@ -86,6 +86,14 @@ const journey = 'journey\n title A long project title\n section Plan\n First ste
 const codeBlock = (source) => `<pre><code class="language-mermaid">${source.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</code></pre>`;
 const fixtures = {
   '/retry': codeBlock(basic),
+  '/layout-elk': codeBlock('---\nconfig:\n  layout: elk\n---\n' + basic),
+  '/layout-grid': codeBlock('---\nconfig:\n  flowchart:\n    layout: grid\n---\n' + basic),
+  '/layout-layered': codeBlock('%%{init: {"layout":"layered"}}%%\n' + basic),
+  '/layout-state': codeBlock('stateDiagram-v2\n[*] --> Ready\nReady --> Done'),
+  '/layout-class': codeBlock('classDiagram\nAnimal <|-- Dog'),
+  '/layout-er': codeBlock('erDiagram\nCUSTOMER ||--o{ ORDER : places'),
+  '/layout-requirement': codeBlock('requirementDiagram\nrequirement test_req {\n id: 1\n text: Check\n risk: low\n verifymethod: test\n}'),
+  '/layout-mindmap': codeBlock('mindmap\n  Root\n    Child'),
   '/draft-navigation': '<section data-conversation-session="session-one"><div data-chat-flow-key="message-1">'
     + ('<div data-slot="conversation.chat.markdown.fence">' + codeBlock(basic) + '</div>').repeat(2) + '</div></section>',
   '/dark-zenuml': codeBlock('zenuml\nAlice->Bob: Message'),
@@ -128,6 +136,8 @@ const fixtures = {
   '/treemap-contents': ['treemap-beta', 'treemap-beta\n"Category"\n    "Item": 0', 'treemap-beta\n"Category"\n    "Item": 15'].map(codeBlock).join(''),
   '/untagged-diagrams': '<pre><code>treemap-beta\n"Category"\n    "Item": 15</code></pre>'
     + '<pre><code>%%{init: {"theme":"neutral"}}%% flowchart LR\nDirectiveFixture --> Done</code></pre>'
+    + '<pre><code>usecase-beta\nactor Customer\nsystemBoundary Store\n  Checkout("Place order")\nend\nCustomer --&gt; Checkout</code></pre>'
+    + '<pre><code>agentflow TB\nrequest["Read request"] --&gt; review["Review request"]</code></pre>'
     + '<pre><code>info</code></pre>'
     + '<pre><code class="language-text">treemap-beta\n"Category"\n    "Item": 15</code></pre>',
   '/queue': codeBlock('flowchart LR\nA[STALL]-->B') + codeBlock(basic),
@@ -174,6 +184,16 @@ async function run(name, test) {
   try { report[name] = await test(page); }
   catch (error) { throw new Error(`Browser check failed for ${name}`, { cause: error }); }
   finally { await page.close(); }
+}
+
+function readDiagramLabel(locator) {
+  return locator.evaluate((label) => {
+    const rows = label.querySelectorAll(':scope > .text-outer-tspan');
+    if (rows.length) return Array.from(rows, (row) => row.textContent.trim()).join(' ');
+    const copy = label.cloneNode(true);
+    copy.querySelectorAll('br').forEach((lineBreak) => lineBreak.replaceWith(' '));
+    return copy.textContent.trim();
+  });
 }
 
 async function pauseRuntimeRequests(page) {
@@ -831,11 +851,7 @@ try {
       assert.equal(await nodes.count(), 2);
       assert.equal(await nodes.first().locator(':scope > rect').count(), 1);
       assert.equal(await svg.locator('.flowchart-link').count(), 1);
-      const displayed = await nodes.first().locator('.nodeLabel, text').evaluate((label) => {
-        const copy = label.cloneNode(true);
-        copy.querySelectorAll('br').forEach((lineBreak) => lineBreak.replaceWith(' '));
-        return copy.textContent.trim();
-      });
+      const displayed = await readDiagramLabel(nodes.first().locator('.nodeLabel, text'));
       assert.equal(displayed, labels[index].replace('\n', ' '));
       assert.equal(await page.locator('article > pre code').nth(index).textContent(), source);
     }
@@ -854,9 +870,9 @@ try {
       const svg = card.locator('.dsh-mmd-pane svg');
       await svg.waitFor();
       assert.equal(await svg.locator('foreignObject').count(), 0);
-      const label = await svg.locator('.node').first().locator('text').textContent();
+      const label = await readDiagramLabel(svg.locator('.node').first().locator('text'));
       assert.equal(label, 'He said "hello"');
-      assert.match(await svg.locator('.node').nth(1).locator('text').textContent(), /Make &quot; literal/);
+      assert.equal(await readDiagramLabel(svg.locator('.node').nth(1).locator('text')), 'Make &quot; literal');
       const exported = await download(page, card, '下载 SVG');
       assert.equal(await page.evaluate((xml) => {
         const document = new DOMParser().parseFromString(xml, 'image/svg+xml');
@@ -978,9 +994,29 @@ try {
     const cards = page.locator('.dsh-mmd');
     assert.match(await cards.nth(0).locator('svg').textContent(), /Item/);
     assert.match(await cards.nth(1).locator('svg').textContent(), /DirectiveFixture/);
-    assert.equal(await cards.count(), 2);
+    await cards.nth(2).scrollIntoViewIfNeeded();
+    assert.match(await cards.nth(2).locator('svg').textContent(), /Place order/);
+    await cards.nth(3).scrollIntoViewIfNeeded();
+    assert.match(await cards.nth(3).locator('svg').textContent(), /Review request/);
+    assert.equal(await cards.count(), 4);
     assert.equal(await page.locator('pre > code', { hasText: /^info$/ }).isVisible(), true);
     assert.equal(await page.locator('pre > code.language-text').isVisible(), true);
+    return true;
+  });
+
+  await run('diagramLayoutOverrides', async (page) => {
+    const layouts = [
+      ['/retry', 'dagre'], ['/layout-elk', 'elk'], ['/layout-grid', 'grid'],
+      ['/layout-layered', 'render'], ['/layout-state', 'dagre'], ['/layout-class', 'dagre'],
+      ['/layout-er', 'dagre'], ['/layout-requirement', 'dagre'], ['/layout-mindmap', 'cose-bilkent'],
+    ];
+    for (const [path, chunk] of layouts) {
+      await page.goto(origin + path);
+      await page.locator(readyCard).locator('svg').waitFor();
+      const loadedLayouts = await page.evaluate(() => performance.getEntriesByType('resource')
+        .flatMap(({ name }) => new URL(name).pathname.match(/\/mermaid-chunks\/(dagre|elk|grid|render|cose-bilkent)-/)?.[1] ?? []));
+      assert.deepEqual(loadedLayouts, [chunk], path);
+    }
     return true;
   });
 

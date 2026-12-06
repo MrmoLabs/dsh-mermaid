@@ -173,6 +173,12 @@ function initializeMermaid(runtime, style) {
     startOnLoad: false,
     securityLevel: 'strict',
     suppressErrorRendering: true,
+    // Keep Dagre for diagram types that switched to ELK in Mermaid 12.
+    flowchart: { layout: 'dagre' },
+    state: { layout: 'dagre' },
+    class: { layout: 'dagre' },
+    er: { layout: 'dagre' },
+    requirement: { layout: 'dagre' },
     ...JSON.parse(JSON.stringify(style)),
     maxTextSize: MAX_SOURCE_CHARS,
     maxEdges: 2_000,
