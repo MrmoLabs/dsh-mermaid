@@ -168,13 +168,13 @@ function effectiveStyle(style, dark) {
   return deepFreeze(result);
 }
 
-function initializeMermaid(runtime, style) {
+function initializeMermaid(runtime, style, diagramType) {
   runtime.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
     suppressErrorRendering: true,
     // Keep Dagre for diagram types that switched to ELK in Mermaid 12.
-    flowchart: { layout: 'dagre', minNodeWidth: 0, wrappingWidth: 200 },
+    flowchart: { layout: diagramType === 'flowchart-elk' ? 'elk' : 'dagre', minNodeWidth: 0, wrappingWidth: 200 },
     state: { layout: 'dagre' },
     class: { layout: 'dagre' },
     er: { layout: 'dagre' },

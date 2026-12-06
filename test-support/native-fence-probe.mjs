@@ -31,6 +31,7 @@ const paritySources = [
   ['Flowchart', (label) => `flowchart LR\nA["${label}"] --> B`],
   ['UseCase', (label) => `usecase-beta\nactor Tester\nAction("${label}")\nTester --> Action`],
   ['Agentflow', (label) => `agentflow TB\nrequest["${label}"] --> review["Review"]`],
+  ['LegacyElk', (label) => `flowchart-elk LR\nA["${label}"] --> B`],
 ];
 const parityForms = [
   ['Tagged', true, (source) => `${fence}mermaid\n${source}\n${fence}`],
@@ -43,6 +44,19 @@ const parityFixtures = paritySources.flatMap(([type, source]) => parityForms.map
   const label = `MermaidParity${type}${form}`;
   return { label, renders, markdown: wrap(source(label)) };
 }));
+parityFixtures.push({
+  label: 'MermaidParityLowercaseC4',
+  renders: false,
+  markdown: `${fence}\nc4Context\nPerson(reader, "MermaidParityLowercaseC4")\n${fence}`,
+}, {
+  label: 'MermaidParityPlainSankey',
+  renders: false,
+  markdown: `${fence}\nsankey = buildFlows(MermaidParityPlainSankey)\n${fence}`,
+}, {
+  label: 'MermaidParityPlainGraph',
+  renders: false,
+  markdown: '    graph.add_edge("MermaidParityPlainGraph", "B")',
+});
 const cases = {
   pause: { first: `${fence}mermaid\nflowchart LR\nPauseFixture -->`, last: `Continued\n${fence}` },
   progressive: {
@@ -54,6 +68,7 @@ const cases = {
   limit: { first: `${fence}mmd\nflowchart LR\nLimitFixture -->`, stop: 'max_tokens' },
   'draft-scope': { first: `${fence}mermaid\nflowchart LR\nDraftScopeFixture --> Original\n${fence}` },
   'diagram-parity': { first: parityFixtures.map(({ markdown }) => markdown).join('\n\n') },
+  'ordinary-stream': { first: `${fence}\n%% OrdinaryStreamFixture\nsankey`, last: ` = buildFlows(data)\n${fence}` },
   replay: {
     first: [
       `${fence}\nflowchart LR\nUntaggedFixture --> Done\n${fence}`,
@@ -80,7 +95,7 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) chunks.push(chunk);
     const input = JSON.parse(Buffer.concat(chunks).toString());
     const lastUserMessage = input.messages?.findLast(({ role }) => role === 'user');
-    const scenario = JSON.stringify(lastUserMessage || {}).match(/mermaid-acceptance-(pause|progressive|busy|cancel|limit|replay|draft-scope|diagram-parity)/)?.[1];
+    const scenario = JSON.stringify(lastUserMessage || {}).match(/mermaid-acceptance-(pause|progressive|busy|cancel|limit|replay|draft-scope|diagram-parity|ordinary-stream)/)?.[1];
     modelScenarios.add(scenario);
     const sample = cases[scenario] || { first: 'Local fixture' };
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
@@ -289,6 +304,13 @@ try {
     }
   }
 
+  await prompt('ordinary-stream');
+  const ordinaryStreamCard = page.locator('.dsh-mmd').filter({ hasText: 'OrdinaryStreamFixture' });
+  await ordinaryStreamCard.waitFor({ state: 'attached' });
+  openGate('ordinary-stream');
+  await source('sankey = buildFlows(data)').waitFor();
+  await ordinaryStreamCard.waitFor({ state: 'detached' });
+
   const newChat = page.getByRole('button', { name: /^(新建会话|New chat)$/i }).first();
   async function openDraftScope() {
     const previous = await page.locator('[data-conversation-session]:visible').first().getAttribute('data-conversation-session');
@@ -315,7 +337,7 @@ try {
   assert.notEqual(firstScope.session, secondScope.session);
   assert.equal(await secondDraftCard.locator('textarea').inputValue(), 'flowchart LR\nDraftScopeFixture --> Original');
   assert.match(await secondDraftCard.locator('svg').textContent(), /Original/);
-  console.log(JSON.stringify({ host: 'DSH Desktop bundled host', pauseMs: 1250, progressive: true, retainedPreview: true, stopped: true, truncated: true, replayed: true, untagged: true, diagramParity: parityFixtures.length, componentFallback: true, cardRetry: true, streamingFullscreen: true, busyDraws, sessionDraftIsolation: true, sameMessageKey: firstScope.message === secondScope.message }));
+  console.log(JSON.stringify({ host: 'DSH Desktop bundled host', pauseMs: 1250, progressive: true, retainedPreview: true, stopped: true, truncated: true, replayed: true, untagged: true, diagramParity: parityFixtures.length, ordinaryPrefixReleased: true, componentFallback: true, cardRetry: true, streamingFullscreen: true, busyDraws, sessionDraftIsolation: true, sameMessageKey: firstScope.message === secondScope.message }));
 } finally {
   for (const scenario of gates.keys()) openGate(scenario);
   await browser?.close();

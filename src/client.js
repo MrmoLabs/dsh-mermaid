@@ -1010,7 +1010,7 @@ async function renderDiagram(entry) {
     capturedKey = styleKey(style);
     entry.targetStyleKey = capturedKey;
     entry.failureStage = 'initialize';
-    initializeMermaid(runtime, style);
+    initializeMermaid(runtime, style, entry.type);
     entry.failureStage = 'render';
     const id = `dsh-mmd-${++uid}`;
     controller = entry.renderController = new AbortController();
@@ -1138,11 +1138,13 @@ function scheduleRender(entry, delay = RENDER_DEBOUNCE_MS, renderInCode = false)
   entry.renderGeneration += 1;
   entry.waitingForViewport = false;
   if (!entry.draftDirty && !entry.composing) {
-    syncDraftFromMessage(entry);
-    if (!messageSource(entry).trim()) {
+    const source = messageSource(entry).trim();
+    const ordinaryCode = entry.nativeSource === undefined && source.length <= MAX_SOURCE_CHARS && !isMermaidCodeBlock(entry.code);
+    if (!source || ordinaryCode) {
       disposeEntry(entry);
       return;
     }
+    syncDraftFromMessage(entry);
   }
   entry.deferredRender = false;
   entry.renderInCode = renderInCode;

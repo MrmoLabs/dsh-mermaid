@@ -44,13 +44,35 @@ test('source classification is independent from the DOM block guard', () => {
   assert.equal(hasMermaidLanguage([]), false);
 });
 
+test('leaves ordinary code alone when it starts with a Mermaid keyword', () => {
+  for (const header of ['flowchart', 'flowchart-elk', 'graph', 'treemap', 'sankey', 'xychart', 'gantt', 'C4Context', 'Ishikawa']) {
+    for (const suffix of [' = build()', '(items)', ' (items)', '.width = 700', '[0]', ': value', ' --help']) {
+      const source = header + suffix;
+      assert.equal(isMermaidSource(source), false, source);
+      assert.equal(isMermaidSource('%%{init: {}}%% ' + source), false, source);
+    }
+  }
+  for (const source of [
+    'flowchart LR; A --> B', 'flowchart-elk LR\nA --> B', 'sequenceDiagram; A->>B: Hi', 'pie "A": 1',
+    'treemap"Only": 1', 'xychart bar [1,2]', 'packet 0-3: "A"', 'stateDiagram-v2 [ * ] --> Ready',
+    'cynefin-beta: clear "Task"', 'classDiagram-v2\n Animal <|-- Dog', 'Ishikawa\n  Effect\n    Cause',
+  ]) {
+    assert.equal(isMermaidSource(source), true, source);
+    assert.equal(isMermaidSource('%%{init: {}}%% ' + source), true, source);
+  }
+});
+
 test('recognizes additional diagram headers without treating ambiguous info as a diagram', () => {
   for (const type of ['C4Context', 'C4Container', 'C4Component', 'C4Dynamic', 'C4Deployment',
-    'block-beta', 'packet-beta', 'kanban', 'radar-beta', 'treemap-beta', 'swimlane-beta', 'eventmodeling',
+    'flowchart-elk', 'xychart', 'xychart-beta', 'sankey', 'sankey-beta', 'treemap', 'treemap-beta',
+    'block-beta', 'packet-beta', 'kanban', 'radar-beta', 'swimlane-beta', 'eventmodeling',
     'treeView-beta', 'ishikawa-beta', 'venn-beta', 'wardley-beta', 'cynefin-beta',
     'usecase-beta', 'agentflow', 'agentflow-beta',
     'railroad-beta', 'railroad-ebnf-beta', 'railroad-abnf-beta', 'railroad-peg-beta']) {
     assert.equal(isMermaidSource('%% note\n' + type + '\n  content'), true, type);
+  }
+  for (const type of ['c4Context', 'c4Container', 'c4Component', 'c4Dynamic', 'c4Deployment']) {
+    assert.equal(isMermaidSource(type + '\nPerson(reader, "Reader")'), false, type);
   }
   assert.equal(isMermaidSource('info'), false);
   assert.equal(isMermaidSource('const info = getInfo()'), false);

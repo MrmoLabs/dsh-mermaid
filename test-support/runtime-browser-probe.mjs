@@ -21,6 +21,7 @@ const smokeCases = args[0] === '--smoke' ? new Set([
   'recoversAdditionalFlowchartShapesAndEdges',
   'recoversLiteralRectangleLabels',
   'reportsInvalidGanttTaskEnds', 'emptyPieAndJourney', 'untaggedDiagramLeavesOrdinaryCodeAlone', 'diagramLayoutOverrides',
+  'diagramHeaderAliasesAndC4Case',
   'flowchartSizingCompatibility', 'scopedThemeBackgrounds',
 ]) : null;
 const [playwrightModule, executablePath] = smokeCases ? args.slice(1) : args;
@@ -33,6 +34,7 @@ apply({
 }, {});
 
 const basic = 'flowchart LR\nA-->B';
+const legacyElk = 'flowchart-elk LR\nA-->B';
 const unfinished = 'flowchart LR\nA-->';
 const mixed = 'flowchart LR\nA[选中"节点"]-->B[Select(node)]';
 const complexLabels = [
@@ -105,6 +107,9 @@ const scopedThemeSamples = {
 const fixtures = {
   '/retry': codeBlock(basic),
   '/layout-elk': codeBlock('---\nconfig:\n  layout: elk\n---\n' + basic),
+  '/layout-legacy-elk': codeBlock(legacyElk),
+  '/layout-legacy-override': codeBlock('---\nconfig:\n  layout: grid\n---\n' + legacyElk),
+  '/layout-legacy-mixed': codeBlock(legacyElk) + codeBlock(basic),
   '/layout-grid': codeBlock('---\nconfig:\n  flowchart:\n    layout: grid\n---\n' + basic),
   '/layout-layered': codeBlock('%%{init: {"layout":"layered"}}%%\n' + basic),
   '/layout-state': codeBlock('stateDiagram-v2\n[*] --> Ready\nReady --> Done'),
@@ -163,6 +168,23 @@ const fixtures = {
     + '<pre><code>agentflow TB\nrequest["Read request"] --&gt; review["Review request"]</code></pre>'
     + '<pre><code>info</code></pre>'
     + '<pre><code class="language-text">treemap-beta\n"Category"\n    "Item": 15</code></pre>',
+  '/diagram-header-aliases': [
+    ['flowchart-elk', ' LR\nStart --&gt; Finish'],
+    ['xychart', '\nbar [10, 20]'],
+    ['sankey', '\nInbound,Outbound,5'],
+    ['treemap', '\n"Item": 15'],
+    ['C4Context', '\nPerson(reader, "Reader")'],
+    ['c4Context', '\nPerson(reader, "Reader")'],
+    ['classDiagram-v2', '\nAnimal &lt;|-- Dog'],
+    ['Ishikawa', '\n  Effect\n    Cause'],
+    ['cynefin-beta', ': clear "Task"'],
+  ].map(([header, body]) => `<section id="${header}"><pre><code>${header}${body}</code></pre></section>`).join('')
+    + '<section id="text-alias"><pre><code class="language-text">sankey\nInbound,Outbound,5</code></pre></section>'
+    + '<section id="ordinary-header-code"><pre><code>sankey = buildFlows(data)</code></pre>'
+    + '<pre><code>treemap(items)</code></pre><pre><code>xychart.width = 700</code></pre>'
+    + '<pre><code>graph.add_edge("A", "B")</code></pre></section>'
+    + '<section id="changing-untagged"><pre><code>sankey</code></pre></section>'
+    + '<section id="tagged-lowercase">' + codeBlock('c4Context\nPerson(reader, "Reader")') + '</section>',
   '/queue': codeBlock('flowchart LR\nA[STALL]-->B') + codeBlock(basic),
   '/offscreen': Array.from({ length: 15 }, (_, index) => codeBlock(`flowchart LR\nA[Node ${index}]-->B`) + '<div style="height:450px"></div>').join(''),
   '/geometry': `<div style="width:480px">${[wide, journey, '---\ntitle: Only a title\n---\nflowchart LR', 'xychart-beta\n x-axis [a,b,c]\n y-axis 0 --> 10\n bar [1,3,5]'].map(codeBlock).join('')}${codeBlock('flowchart LR\nInvisible --> B')}<div hidden>${codeBlock('flowchart LR\nWasHidden --> B')}</div></div>`,
@@ -1042,9 +1064,40 @@ try {
     return true;
   });
 
+  await run('diagramHeaderAliasesAndC4Case', async (page) => {
+    await page.goto(origin + '/diagram-header-aliases');
+    for (const header of ['flowchart-elk', 'xychart', 'sankey', 'treemap', 'C4Context', 'classDiagram-v2', 'Ishikawa', 'cynefin-beta']) {
+      const card = page.locator(`#${header} .dsh-mmd`);
+      await card.scrollIntoViewIfNeeded();
+      await card.locator('svg').waitFor();
+      assert.equal(await card.getAttribute('data-state'), 'ok', header);
+    }
+    const tagged = page.locator('#tagged-lowercase .dsh-mmd[data-state="error"]');
+    await page.locator('#tagged-lowercase').scrollIntoViewIfNeeded();
+    await tagged.waitFor();
+    for (const [id, count] of [['c4Context', 1], ['text-alias', 1], ['ordinary-header-code', 4]]) {
+      assert.equal(await page.locator(`#${id} pre > code:visible`).count(), count, id);
+      assert.equal(await page.locator(`#${id} .dsh-mmd`).count(), 0, id);
+    }
+    const changing = page.locator('#changing-untagged');
+    const source = changing.locator('pre > code');
+    const card = changing.locator('.dsh-mmd');
+    await card.waitFor();
+    await source.evaluate((code) => { code.textContent += ' = buildFlows(data)'; });
+    await card.waitFor({ state: 'detached' });
+    assert.equal(await source.isVisible(), true);
+    await source.evaluate((code) => { code.textContent = 'sankey\nInbound,Outbound,5'; });
+    await changing.locator(readyCard).locator('svg').waitFor();
+    await source.evaluate((code) => { code.textContent += '\n%%' + 'x'.repeat(50_000); });
+    await changing.locator('.dsh-mmd[data-state="error"]').waitFor();
+    assert.equal(await card.locator('svg').count(), 1);
+    return true;
+  });
+
   await run('diagramLayoutOverrides', async (page) => {
     const layouts = [
       ['/retry', 'dagre'], ['/layout-elk', 'elk'], ['/layout-grid', 'grid'],
+      ['/layout-legacy-elk', 'elk'], ['/layout-legacy-override', 'grid'],
       ['/layout-layered', 'render'], ['/layout-state', 'dagre'], ['/layout-class', 'dagre'],
       ['/layout-er', 'dagre'], ['/layout-requirement', 'dagre'], ['/layout-mindmap', 'cose-bilkent'],
     ];
@@ -1055,6 +1108,12 @@ try {
         .flatMap(({ name }) => new URL(name).pathname.match(/\/mermaid-chunks\/(dagre|elk|grid|render|cose-bilkent)-/)?.[1] ?? []));
       assert.deepEqual(loadedLayouts, [chunk], path);
     }
+    await page.goto(origin + '/layout-legacy-mixed');
+    await page.locator(readyCard).nth(1).locator('svg').waitFor();
+    assert.equal(await page.locator(readyCard).count(), 2);
+    const loadedMixedLayouts = await page.evaluate(() => performance.getEntriesByType('resource')
+      .flatMap(({ name }) => new URL(name).pathname.match(/\/mermaid-chunks\/(dagre|elk)-/)?.[1] ?? []));
+    assert.deepEqual(loadedMixedLayouts.sort(), ['dagre', 'elk']);
     return true;
   });
 
