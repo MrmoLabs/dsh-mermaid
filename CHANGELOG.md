@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## [0.6.0-alpha.1]
+
 - Upgrade the bundled renderer to Mermaid 12.4.1 and pin DOMPurify to 3.5.1. Keep Dagre as the default for existing diagram types that switched to ELK upstream, and preserve the previous flowchart node sizing and label wrapping defaults.
 - Recognize unlabelled UML use case, Agentflow and supported chart aliases. Keep assignments and function calls that start with diagram keywords as source.
 - Use ELK for the legacy `flowchart-elk` header unless the diagram specifies a layout.
