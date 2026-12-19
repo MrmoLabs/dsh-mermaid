@@ -25,7 +25,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Audit bundled and test dependencies
         run: npm audit --audit-level=high --registry=https://registry.npmjs.org
@@ -39,5 +39,8 @@ jobs:
       - name: Check browser layout regressions
         run: npm run check:browser -- --smoke
 
+      - name: Check runtime loading and conversation performance
+        run: npm run check:performance
+
       - name: Verify package contents
-        run: npm pack --dry-run
+        run: npm pack --dry-run --ignore-scripts

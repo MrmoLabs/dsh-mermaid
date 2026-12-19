@@ -8,6 +8,7 @@ import { resolveLocale, translate } from './i18n.js';
 import { CSS, FALLBACK_CSS } from './styles.js';
 import { CONVERSATION_SESSION, conversationSession, createDiagramDrafts } from './diagram-drafts.js';
 import { DEFAULT_STYLE, MAX_SOURCE_CHARS, effectiveStyle, initializeMermaid, styleKey } from './render-config.js';
+import { createRenderScheduler } from './render-scheduling.js';
 import { createStyleLoader } from './style-loader.js';
 import { FENCE_SELECTOR, registerNativeFences } from './fence-registration.js';
 import { registerNativeSettings } from './settings-registration.js';
@@ -24,6 +25,7 @@ const RUNTIME_LOAD_TIMEOUT_MS = 12_000;
 const RUNTIME_RENDER_TIMEOUT_MS = 15_000;
 const LOAD_ERRORS = { 'load-module': 'runtimeLoadFailed', 'load-fetch': 'runtimeFetchFailed', 'load-timeout': 'runtimeLoadTimeout' };
 const RETRYABLE_RENDER_ERRORS = new Set([...Object.values(LOAD_ERRORS), 'runtimeRenderFailed', 'runtimeRenderTimeout', 'missingSvg']);
+const DRAFT_CACHE_MESSAGES = { tooLarge: 'draftTooLarge', full: 'draftCacheFull', olderSource: 'draftOlderSourceRetained' };
 const ENGINE_VERSION = typeof __DSH_MERMAID_VERSION__ === 'undefined' ? 'development' : __DSH_MERMAID_VERSION__;
 
 let uid = 0;
@@ -36,7 +38,6 @@ let importRuntime = (url) => import(url);
 let runtimePromise = null;
 let runtimeRetry = 0;
 let runtimeLoadFailure = null;
-let renderQueueActive = false;
 let tooltipPositioner = null;
 let tooltipPositionerFactory = null;
 let preserveViewPosition = null;
@@ -44,7 +45,17 @@ let fullscreenViewer = null;
 let mount = null;
 const entries = new WeakMap();
 const wrappers = new Set();
-const renderQueue = [];
+const scheduler = createRenderScheduler({
+  render: renderDiagram,
+  canRender: (entry) => !mount?.viewport || entry.nearViewport || entry.renderInCode
+    || entry.draftDirty || fullscreenViewer?.isOpenFor(entry),
+  isVisible(entry) {
+    if (!mount?.viewport) return false;
+    const bounds = entry.wrapper.getBoundingClientRect();
+    return bounds.bottom > 0 && bounds.top < window.innerHeight;
+  },
+  onViewportWait: (entry) => setEntryLoading(entry, 'awaitingViewport'),
+});
 
 function setMermaidRuntimeForTesting(runtime, positionerFactory, viewPositioner, viewerFactory, testSvgTools) {
   const previous = mermaidRuntime;
@@ -167,6 +178,17 @@ function syncDraftFromMessage(entry) {
   entry.codePane.textContent = raw;
   if (entry.editor.value !== raw) entry.editor.value = raw;
   return true;
+}
+
+function updateDraftHint(entry) {
+  const stored = entry.drafts.get(entry.draftKey);
+  const canRestore = Boolean(stored && !entry.draftDirty && !entry.streaming);
+  entry.btnRestoreDraft.hidden = !canRestore;
+  let key = entry.draftKey ? 'draftHint' : 'draftHintLegacy';
+  if (canRestore) key = stored.source === messageSource(entry) ? 'draftPreviousVersion' : 'draftSourceChanged';
+  if (entry.draftDirty && entry.draftOrigin !== messageSource(entry)) key = 'draftEditingPreviousSource';
+  const message = t(DRAFT_CACHE_MESSAGES[entry.draftCacheIssue] || key);
+  if (entry.draftHint.textContent !== message) entry.draftHint.textContent = message;
 }
 
 function matchingPreview(entry) {
@@ -343,7 +365,8 @@ function localizeEntry(entry) {
   entry.editor.setAttribute('aria-label', t('editorLabel'));
   entry.sourceLabel.textContent = t('sourceLabel');
   entry.previewLabel.textContent = t('previewLabel');
-  entry.draftHint.textContent = t(entry.draftKey ? 'draftHint' : 'draftHintLegacy');
+  entry.btnRestoreDraft.textContent = t('restorePreviousDraft');
+  updateDraftHint(entry);
   entry.detailsLabel.textContent = t('errorDetails');
   if (entry.statusKey) entry.statusEl.textContent = t(entry.statusKey, entry.statusParameters);
   updateNotice(entry);
@@ -638,9 +661,10 @@ async function copyText(entry, text, status) {
 }
 
 function resetDraft(entry) {
-  entry.drafts.remove(entry.draftKey);
+  entry.drafts.remove(entry.draftKey, entry.draftOrigin);
   entry.draft = messageSource(entry);
   entry.draftDirty = false;
+  entry.draftCacheIssue = undefined;
   entry.composing = false;
   entry.editor.value = entry.draft;
   entry.codePane.textContent = entry.draft;
@@ -662,7 +686,8 @@ function createEntry(code, nativeSource, streaming = false) {
   const drafts = mount.drafts;
   const draftSession = conversationSession(code);
   const draftKey = drafts.key(code, draftSession);
-  const draft = streaming ? undefined : drafts.get(draftKey, raw);
+  const stored = drafts.get(draftKey);
+  const draft = !streaming && stored?.source === raw ? stored.draft : undefined;
   const wrapper = document.createElement('div');
   wrapper.className = 'dsh-mmd';
 
@@ -747,12 +772,16 @@ function createEntry(code, nativeSource, streaming = false) {
   editor.setAttribute('autocomplete', 'off');
   editor.setAttribute('autocapitalize', 'off');
   editor.setAttribute('wrap', 'off');
+  const draftFeedback = document.createElement('div');
+  draftFeedback.className = 'dsh-mmd-draft-hint';
   const draftHint = document.createElement('span');
-  draftHint.className = 'dsh-mmd-draft-hint';
+  draftHint.setAttribute('aria-live', 'polite');
+  const btnRestoreDraft = createButton('dsh-mmd-restore-draft');
+  draftFeedback.append(draftHint, btnRestoreDraft);
   const btnReset = createButton('dsh-mmd-reset');
   btnReset.disabled = true;
   editorHeader.append(sourceLabel, btnReset);
-  editorPane.append(editorHeader, editor, draftHint);
+  editorPane.append(editorHeader, editor, draftFeedback);
   const feedback = document.createElement('div');
   feedback.className = 'dsh-mmd-feedback';
   const noticeEl = document.createElement('div');
@@ -782,7 +811,7 @@ function createEntry(code, nativeSource, streaming = false) {
 
   const entry = {
     code, wrapper, bar, views, fileActions, preview, previewHeader, previewControls, pane, codePane, editor, body, feedback,
-    sourceLabel, previewLabel, draftHint, btnReset, noticeEl, configWarning, errorEl, errorActions, statusEl,
+    sourceLabel, previewLabel, draftHint, btnReset, btnRestoreDraft, noticeEl, configWarning, errorEl, errorActions, statusEl,
     type: 'mermaid', btnDiagram, btnCode, btnEdit, errorDetails, detailsLabel, detailText,
     btnFullscreen, btnDownloadSvg, btnDownloadPng, btnDownloadPngBackground, btnCopy, btnDownloadMmd, btnRetry, btnDiagnostics, diagnosticsSource,
     exportButton, exportMenu, pngPending: false,
@@ -876,13 +905,22 @@ function createEntry(code, nativeSource, streaming = false) {
     entry.draft = editor.value;
     entry.draftDirty = true;
     entry.codePane.textContent = entry.draft;
-    if (!entry.composing) drafts.set(entry.draftKey, entry.draftOrigin, entry.draft);
+    if (!entry.composing) entry.draftCacheIssue = drafts.set(entry.draftKey, entry.draftOrigin, entry.draft);
     scheduleRender(entry);
   }
+  btnRestoreDraft.addEventListener('click', () => {
+    const previous = drafts.get(entry.draftKey);
+    if (!previous || entry.draftDirty || entry.streaming) return;
+    entry.draftOrigin = previous.source;
+    entry.draftDirty = true;
+    editor.value = previous.draft;
+    updateDraft();
+    editor.focus();
+  });
   editor.addEventListener('input', updateDraft);
   editor.addEventListener('compositionstart', () => {
     entry.composing = true;
-    cancelScheduledRender(entry);
+    scheduler.cancel(entry);
     entry.renderGeneration += 1;
     setEntryLoading(entry);
   });
@@ -911,7 +949,7 @@ function createEntry(code, nativeSource, streaming = false) {
     }
     pre.parentNode.insertBefore(wrapper, pre);
     mount.viewport?.observe(wrapper);
-    scheduleRender(entry);
+    scheduleRender(entry, messageSource(entry) === raw ? 0 : RENDER_DEBOUNCE_MS);
   }, STABLE_MS);
 }
 
@@ -931,7 +969,11 @@ function updateNativeCard(seat, source, streaming = false) {
     entry.streaming = streaming;
     entry.wrapper.toggleAttribute('data-streaming', streaming);
     entry.wrapper.inert = streaming && !entry.wrapper.hasAttribute('data-stream-preview');
-    if (entry.draftDirty) { setActionAvailability(entry); return; }
+    if (entry.draftDirty) {
+      updateDraftHint(entry);
+      setActionAvailability(entry);
+      return;
+    }
     if (streaming && entry.renderTimer) syncDraftFromMessage(entry);
     else scheduleRender(entry, streaming ? STREAM_PREVIEW_MS : 0);
   }
@@ -1122,21 +1164,13 @@ async function renderDiagram(entry) {
       setEntryError(entry, 'runtimeRenderFailed', parameters);
     }
   } finally {
-    entry.renderController = null;
+    scheduler.finish(entry);
   }
 }
 
-function cancelScheduledRender(entry) {
-  if (entry.renderTimer) clearTimeout(entry.renderTimer);
-  if (entry.sourceWaitTimer) clearTimeout(entry.sourceWaitTimer);
-  entry.renderTimer = null;
-  entry.sourceWaitTimer = null;
-}
-
 function scheduleRender(entry, delay = RENDER_DEBOUNCE_MS, renderInCode = false) {
-  cancelScheduledRender(entry);
+  scheduler.cancel(entry);
   entry.renderGeneration += 1;
-  entry.waitingForViewport = false;
   if (!entry.draftDirty && !entry.composing) {
     const source = messageSource(entry).trim();
     const ordinaryCode = entry.nativeSource === undefined && source.length <= MAX_SOURCE_CHARS && !isMermaidCodeBlock(entry.code);
@@ -1146,6 +1180,7 @@ function scheduleRender(entry, delay = RENDER_DEBOUNCE_MS, renderInCode = false)
     }
     syncDraftFromMessage(entry);
   }
+  updateDraftHint(entry);
   entry.deferredRender = false;
   entry.renderInCode = renderInCode;
   if (canRestorePreview(entry)) {
@@ -1160,57 +1195,7 @@ function scheduleRender(entry, delay = RENDER_DEBOUNCE_MS, renderInCode = false)
   entry.deferredRender = entry.wrapper.dataset.view === 'code' && !renderInCode;
   setEntryLoading(entry, entry.deferredRender ? 'renderDeferred' : 'rendering');
   if (entry.composing || entry.deferredRender) return;
-  entry.renderTimer = setTimeout(() => {
-    entry.renderTimer = null;
-    enqueueRender(entry);
-  }, delay);
-}
-
-function yieldToBrowser() {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-function canRenderInViewport(entry) {
-  return !mount?.viewport || entry.nearViewport || entry.renderInCode || entry.draftDirty || fullscreenViewer?.isOpenFor(entry);
-}
-
-function waitForViewport(entry) {
-  entry.waitingForViewport = true;
-  setEntryLoading(entry, 'awaitingViewport');
-}
-
-function enqueueRender(entry) {
-  if (entry.renderQueued) return;
-  if (!canRenderInViewport(entry)) return waitForViewport(entry);
-  svgTools?.supersedeRender?.(entry);
-  entry.waitingForViewport = false;
-  entry.renderQueued = true;
-  const bounds = mount?.viewport && entry.wrapper.getBoundingClientRect();
-  if (bounds && bounds.bottom > 0 && bounds.top < window.innerHeight) renderQueue.unshift(entry);
-  else renderQueue.push(entry);
-  void drainRenderQueue();
-}
-
-async function drainRenderQueue() {
-  if (renderQueueActive) return;
-  renderQueueActive = true;
-  try {
-    while (renderQueue.length) {
-      const entry = renderQueue.shift();
-      entry.renderQueued = false;
-      if (entry.wrapper.isConnected && entry.code.isConnected) {
-        if (!canRenderInViewport(entry) && entry.wrapper.dataset.view !== 'code') {
-          waitForViewport(entry);
-          continue;
-        }
-        await renderDiagram(entry);
-        await yieldToBrowser();
-      }
-    }
-  } finally {
-    renderQueueActive = false;
-    if (renderQueue.length) void drainRenderQueue();
-  }
+  scheduler.debounce(entry, delay);
 }
 
 function maybeEnhance(code) {
@@ -1221,7 +1206,7 @@ function maybeEnhance(code) {
 
 function disposeEntry(entry) {
   if (entry.stableTimer) clearTimeout(entry.stableTimer);
-  cancelScheduledRender(entry);
+  scheduler.cancel(entry);
   entry.stopExportMenuTracking?.();
   entry.renderGeneration += 1;
   entry.renderController?.abort();
@@ -1297,7 +1282,7 @@ function apply(ctx) {
           const entry = entries.get(change.target._dshCode);
           if (!entry || entry.wrapper !== change.target) continue;
           entry.nearViewport = change.isIntersecting;
-          if (entry.nearViewport && entry.waitingForViewport) enqueueRender(entry);
+          if (entry.nearViewport && entry.waitingForViewport) scheduler.enqueue(entry);
         }
       }, { rootMargin: '360px 0px' });
     }

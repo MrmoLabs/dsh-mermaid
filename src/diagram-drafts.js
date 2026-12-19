@@ -2,6 +2,8 @@ import { FENCE_SELECTOR } from './fence-registration.js';
 
 const CONVERSATION_SESSION = 'data-conversation-session';
 const SESSION_SELECTOR = '[' + CONVERSATION_SESSION + ']';
+const MAX_DRAFTS = 40;
+const MAX_DRAFT_CHARACTERS = 120_000;
 
 function conversationSession(element) {
   return element.closest(SESSION_SELECTOR)?.getAttribute(CONVERSATION_SESSION);
@@ -22,18 +24,22 @@ function createDiagramDrafts() {
 
   return {
     key,
-    get(key, source) {
-      const record = byFence.get(key);
-      return record?.source === source ? record.draft : undefined;
-    },
+    get(key) { return byFence.get(key); },
     set(key, source, draft) {
       if (!key) return;
-      byFence.delete(key);
-      if (draft === source || draft.length + source.length > 120_000) return;
-      if (byFence.size >= 40) byFence.delete(byFence.keys().next().value);
+      const record = byFence.get(key);
+      if (record && record.source !== source) return 'olderSource';
+      if (draft === source) {
+        byFence.delete(key);
+        return;
+      }
+      if (draft.length + source.length > MAX_DRAFT_CHARACTERS) return 'tooLarge';
+      if (!record && byFence.size >= MAX_DRAFTS) return 'full';
       byFence.set(key, { source, draft });
     },
-    remove(key) { byFence.delete(key); },
+    remove(key, source) {
+      if (byFence.get(key)?.source === source) byFence.delete(key);
+    },
   };
 }
 

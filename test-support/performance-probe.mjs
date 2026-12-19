@@ -1,4 +1,4 @@
-// Compare the shipped split runtime with a single-file baseline using local Chromium.
+// npm run check:performance -- [playwright-module] [browser-executable] [single-file-baseline]
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -6,10 +6,22 @@ import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { apply, RUNTIME_PREFIX, runtimeUrl } from '../lib/index.js';
+import { diagramType } from '../src/detection.js';
+import { DEFAULT_STYLE, effectiveStyle, initializeMermaid } from '../src/render-config.js';
 
 const [playwrightModule, executablePath, baseline] = process.argv.slice(2);
-assert.ok(playwrightModule, 'Pass the installed Playwright module and optional Chromium executable.');
-const { chromium } = await import(pathToFileURL(resolve(playwrightModule)).href);
+const { chromium } = await import(playwrightModule ? pathToFileURL(resolve(playwrightModule)).href : 'playwright-core');
+const diagramSources = [
+  'flowchart LR\nA-->B', 'sequenceDiagram\nAlice->>Bob: Hello', 'classDiagram\nAnimal <|-- Dog', 'stateDiagram-v2\nA-->B',
+  'gantt\ndateFormat YYYY-MM-DD\nTask :a, 2026-11-16, 2d', 'pie\n "A": 1', 'journey\n section Plan\n Step: 5: Alice',
+  'xychart-beta\n x-axis [a,b]\n bar [1,2]', ...Array.from({ length: 8 }, (_, n) => `flowchart LR\nA[Item ${n}]-->B`),
+  'flowchart LR\n' + Array.from({ length: 150 }, (_, n) => `N${n}[Node ${n}] --> N${n + 1}`).join('\n'),
+];
+const scenarios = diagramSources.map((source) => {
+  let config;
+  initializeMermaid({ initialize(value) { config = value; } }, effectiveStyle(DEFAULT_STYLE, false), diagramType(source));
+  return { source, config };
+});
 const single = baseline ? await readFile(baseline) : (await build({
   entryPoints: ['src/mermaid-runtime.js'], write: false, bundle: true, minify: true, platform: 'browser', format: 'esm',
   target: 'chrome120', alias: {
@@ -51,39 +63,41 @@ try {
     for (let run = 0; run < 5; run += 1) {
       const page = await browser.newPage();
       await page.goto(origin);
-      measurements.push(await page.evaluate(async (url) => {
+      measurements.push(await page.evaluate(async ({ url, scenarios }) => {
         const start = performance.now();
         const runtime = await import(url);
         const loaded = performance.now();
-        const render = (id, source) => {
-          runtime.default.initialize({ theme: 'default', securityLevel: 'strict', startOnLoad: false, suppressErrorRendering: true });
+        const render = (id, { source, config }) => {
+          runtime.default.initialize(config);
           return runtime.renderMermaid(id, source);
         };
-        const first = await render('first', 'flowchart LR\nA-->B');
+        const first = await render('first', scenarios[0]);
         if (!first.svg.includes('node')) throw new Error('Flowchart failed');
         const samples = () => performance.getEntriesByType('resource').filter((entry) => /\.js$/.test(entry.name));
         const loadedFirst = samples();
         const firstDone = performance.now();
-        for (const [index, source] of [
-          'sequenceDiagram\nAlice->>Bob: Hello', 'classDiagram\nAnimal <|-- Dog', 'stateDiagram-v2\nA-->B',
-          'gantt\ndateFormat YYYY-MM-DD\nTask :a, 2026-11-16, 2d', 'pie\n "A": 1', 'journey\n section Plan\n Step: 5: Alice',
-          'xychart-beta\n x-axis [a,b]\n bar [1,2]', ...Array.from({ length: 8 }, (_, n) => `flowchart LR\nA[Item ${n}]-->B`),
-        ].entries()) {
-          await render(`small-${index}`, source);
+        for (const [index, diagram] of scenarios.slice(1, -1).entries()) {
+          await render(`small-${index}`, diagram);
         }
         const galleryDone = performance.now();
-        const wide = Array.from({ length: 150 }, (_, n) => `N${n}[Node ${n}] --> N${n + 1}`).join('\n');
-        await render('large', `flowchart LR\n${wide}`);
+        await render('large', scenarios.at(-1));
         return {
           loadMs: loaded - start, coldFirstMs: firstDone - start, galleryMs: galleryDone - firstDone,
           largeMs: performance.now() - galleryDone, firstRequests: loadedFirst.length,
-          firstBytes: loadedFirst.reduce((sum, entry) => sum + entry.decodedBodySize, 0), galleryRequests: samples().length,
+          firstDecodedBytes: loadedFirst.reduce((sum, entry) => sum + entry.decodedBodySize, 0),
+          firstEncodedBytes: loadedFirst.reduce((sum, entry) => sum + entry.encodedBodySize, 0),
+          firstElkRequests: loadedFirst.filter((entry) => entry.name.includes('/elk-')).length,
+          galleryRequests: samples().length,
         };
-      }, modulePath));
+      }, { url: modulePath, scenarios }));
       await page.close();
     }
     report[variant] = Object.fromEntries(Object.keys(measurements[0]).map((key) => [key, round(median(measurements, key))]));
   }
+  assert.equal(report.split.firstElkRequests, 0, 'A default flowchart must use Dagre without downloading ELK');
+  assert.ok(report.split.firstRequests <= 35, `Default flowchart requested ${report.split.firstRequests} JS assets`);
+  assert.ok(report.split.firstDecodedBytes <= 1_050_000, `Default flowchart decoded ${report.split.firstDecodedBytes} JS bytes`);
+  assert.ok(report.split.firstEncodedBytes <= 320_000, `Default flowchart transferred ${report.split.firstEncodedBytes} JS bytes`);
   const page = await browser.newPage({ viewport: { width: 1050, height: 760 } });
   await page.route(`**${runtimeUrl()}`, (route) => route.fulfill({
     contentType: 'text/javascript',
@@ -176,20 +190,20 @@ try {
     offline: false, latency: 75, downloadThroughput: 256 * 1024, uploadThroughput: 128 * 1024,
   });
   await slowPage.goto(origin);
-  report.slowConnection = await slowPage.evaluate(async (url) => {
+  report.slowConnection = await slowPage.evaluate(async ({ url, diagram: { source, config } }) => {
     const started = performance.now();
     const runtime = await import(url);
-    runtime.default.initialize({ securityLevel: 'strict', suppressErrorRendering: true });
-    const source = 'flowchart LR\nA-->B';
+    runtime.default.initialize(config);
     await runtime.renderMermaid('cold', source);
     const cold = performance.now();
     const entries = performance.getEntriesByType('resource').filter((entry) => entry.name.endsWith('.js'));
     await runtime.renderMermaid('warm', source);
     return {
       coldMs: Math.round(cold - started), warmMs: Math.round(performance.now() - cold),
-      requests: entries.length, bytes: entries.reduce((sum, entry) => sum + entry.decodedBodySize, 0),
+      requests: entries.length, decodedBytes: entries.reduce((sum, entry) => sum + entry.decodedBodySize, 0),
+      encodedBytes: entries.reduce((sum, entry) => sum + entry.encodedBodySize, 0),
     };
-  }, runtimeUrl());
+  }, { url: runtimeUrl(), diagram: scenarios[0] });
   await slowPage.close();
   console.log(JSON.stringify(report, null, 2));
 } finally {

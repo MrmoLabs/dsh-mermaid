@@ -48,6 +48,7 @@ body[data-ds-dark-theme] .dsh-mmd-view-control[aria-pressed='true']{color:var(--
 .dsh-mmd-textarea{box-sizing:border-box;width:100%;height:var(--dsh-mmd-canvas-height);min-height:120px;resize:vertical;margin:0;padding:10px 12px;border:0;border-radius:0;background:transparent;color:var(--dsw-alias-label-primary,#222);font:var(--dsl-code-block-content-font,var(--dsw-font-markdown-code-block,13px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace));line-height:1.6;white-space:pre;overflow:auto;tab-size:4}
 .dsh-mmd-textarea:focus-visible{outline:2px solid var(--dsw-alias-button-primary-fill,#4c6ef5);outline-offset:-2px}
 .dsh-mmd-draft-hint{margin-top:auto;padding:7px 12px;border-top:1px solid var(--dsh-mmd-panel-border);font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary,#666)}
+.dsh-mmd-restore-draft{margin-inline-start:4px;text-decoration:underline}
 .dsh-mmd-notice,.dsh-mmd-error{font:12px/20px var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-label-tertiary,#888);padding:8px 14px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .dsh-mmd-notice[hidden]{display:none}
 .dsh-mmd-config-warning,.dsh-mmd-viewer-status{font:12px/20px var(--ds-font-family-code,ui-monospace,monospace);color:var(--dsw-alias-label-secondary,#888);padding:8px 14px;white-space:pre-wrap;overflow-wrap:anywhere}

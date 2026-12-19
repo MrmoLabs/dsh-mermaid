@@ -1,11 +1,11 @@
 // Optional package-manager upgrade acceptance. Never uses the active DSH_HOME.
 // node test-support/upgrade-probe.mjs <host-executable> <dsh-cli> <playwright-module> <browser> <old.tgz> <candidate.tgz>
-// Baseline: a published 0.4.5 or 0.5.0 archive. The candidate must have a different
+// Baseline: a published 0.4.5, 0.5.0 or 0.5.3 archive. The candidate must have a different
 // version and contain the current checkout's built client (run npm run build).
-// Supply local DSH, Playwright Core and Chromium-compatible browser paths.
+// Supply local DSH, Playwright Core and Chromium-compatible browser paths. Requires tar on PATH.
 // Reports and downloads stay under the ignored .runtime directory.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -25,9 +25,9 @@ const redact = (value) => value.replace(/token=[^\s]+/g, 'token=REDACTED');
 const report = { directory, platform: process.platform, hostExecutable: executable, oldArchive, candidateArchive, checks: {} };
 let child;
 let browser;
+let session;
 let output = '';
 let base;
-let url;
 
 async function packageCommand(label, ...args) {
   const command = spawn(executable, ['--expose-internals', cli, 'plugin', '--profile', 'web', ...args], { env: environment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -50,12 +50,21 @@ async function start(label) {
   const deadline = Date.now() + 30000;
   while (true) {
     const match = output.match(/dsh web: (http:\/\/127\.0\.0\.1:\d+\/[^\s]*)/);
-    if (match) { url = match[1]; base = new URL(url).origin; return; }
+    if (match) {
+      const url = match[1];
+      base = new URL(url).origin;
+      session = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true, locale: 'zh-CN' });
+      const login = await session.request.get(url).catch(() => { throw new Error(`${label}: could not open host login URL`); });
+      assert.ok(login.ok(), `${label}: host login returned HTTP ${login.status()}`);
+      return;
+    }
     assert.ok(!spawnError && child.exitCode === null && Date.now() < deadline, `${label}: ${redact(spawnError?.message || output)}`);
     await wait(100);
   }
 }
 async function stop(label) {
+  await session?.close();
+  session = undefined;
   if (!child) return;
   const current = child;
   child = undefined;
@@ -66,8 +75,11 @@ async function stop(label) {
   }
   await writeFile(join(directory, `${label}-host.log`), redact(output), 'utf8');
 }
+function readConfig() {
+  return session.request.get(`${base}/dsh-mermaid/config.json`);
+}
 async function fixture(name, { modern = false, expectedFill } = {}) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
+  const page = await session.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.route('**/upgrade-fixture', (route) => route.fulfill({ contentType: 'text/html', body: '<html lang="en"><head></head><body></body></html>' }));
@@ -112,9 +124,9 @@ async function fixture(name, { modern = false, expectedFill } = {}) {
 }
 
 async function checkStylePreview() {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'zh-CN' });
+  const page = await session.newPage();
   try {
-    await page.goto(url);
+    await page.goto(base);
     const plugins = page.getByRole('button', { name: '插件', exact: true }).first();
     await plugins.waitFor();
     await page.waitForTimeout(500);
@@ -144,28 +156,40 @@ async function checkStylePreview() {
 
 await mkdir(profile, { recursive: true });
 await writeFile(join(profile, 'package.json'), JSON.stringify({ name: 'mermaid-upgrade-acceptance', private: true, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } } }, null, 2), 'utf8');
-await writeFile(join(profile, 'pnpm-workspace.yaml'), 'packages:\n  - .\nnodeLinker: hoisted\nautoInstallPeers: false\n', 'utf8');
+await writeFile(join(profile, 'pnpm-workspace.yaml'), [
+  'packages:',
+  '  - .',
+  'nodeLinker: hoisted',
+  'autoInstallPeers: false',
+  `storeDir: ${JSON.stringify(join(profile, '.pnpm-store'))}`,
+  '',
+].join('\n'), 'utf8');
 // A separate local package proves that the package operation retains other dependencies.
-const neighbor = join(directory, 'neighbor');
-await mkdir(neighbor);
+const neighborRoot = join(directory, 'neighbor');
+const neighbor = join(neighborRoot, 'package');
+const neighborArchive = join(directory, 'mermaid-acceptance-neighbor-1.0.0.tgz');
+await mkdir(neighbor, { recursive: true });
 await writeFile(join(neighbor, 'package.json'), JSON.stringify({ name: 'mermaid-acceptance-neighbor', version: '1.0.0', main: 'index.js' }), 'utf8');
 await writeFile(join(neighbor, 'index.js'), 'module.exports = "unrelated package retained";\n', 'utf8');
+const packedNeighbor = spawnSync('tar', ['-czf', neighborArchive, '-C', neighborRoot, 'package'], { encoding: 'utf8', windowsHide: true });
+assert.ifError(packedNeighbor.error);
+assert.equal(packedNeighbor.status, 0, packedNeighbor.stderr);
 const style = { theme: 'base', look: 'classic', themeVariables: { common: { fontSize: '16px' }, light: { mainBkg: '#ddeeff', primaryTextColor: '#223344' }, dark: { mainBkg: '#223344', primaryTextColor: '#ddeeff' } } };
 const patch = `# User-owned style and unrelated override survive package replacement.\n- id: ui-mermaid\n  config: ${JSON.stringify(style)}\n- id: session-title\n  config: { fallbackMaxWords: 7, fallbackMaxBytes: 48, maxTitleBytes: 90 }\n`;
 const patchPath = join(profile, 'cordis.patch.yml');
 try {
-  await packageCommand('install-old', 'add', '-w', oldArchive, neighbor, '--ignore-scripts');
+  await packageCommand('install-old', 'add', '-w', oldArchive, neighborArchive, '--ignore-scripts');
   const before = JSON.parse(await readFile(join(installed, 'package.json'), 'utf8'));
-  assert.ok(['0.4.5', '0.5.0'].includes(before.version), 'Expected the published 0.4.5 or 0.5.0 baseline');
-  const modernBaseline = before.version === '0.5.0';
+  assert.ok(['0.4.5', '0.5.0', '0.5.3'].includes(before.version), 'Expected the published 0.4.5, 0.5.0 or 0.5.3 baseline');
+  const modernBaseline = before.version !== '0.4.5';
   if (modernBaseline) await writeFile(patchPath, patch, 'utf8');
   const oldClient = hash(await readFile(join(installed, 'lib', 'client.js')));
   const { chromium } = await import(pathToFileURL(playwrightModule).href);
   browser = await chromium.launch({ headless: true, executablePath: browserExecutable });
   report.browser = browser.version();
   await start('old');
-  const baselineConfig = await fetch(`${base}/dsh-mermaid/config.json`);
-  assert.equal(baselineConfig.status, modernBaseline ? 200 : 404);
+  const baselineConfig = await readConfig();
+  assert.equal(baselineConfig.status(), modernBaseline ? 200 : 404);
   if (modernBaseline) assert.deepEqual((await baselineConfig.json()).style, style);
   report.checks.oldRelease = await fixture('old-release', { modern: modernBaseline, expectedFill: modernBaseline ? 'rgb(221, 238, 255)' : undefined });
   await stop('old');
@@ -185,7 +209,7 @@ try {
   assert.equal(manifestAfter.dsh.profile.bundles.filter((name) => name === 'dsh-mermaid').length, 1);
   assert.equal((await readFile(patchPath)).subarray(0, 3).equals(Buffer.from([239, 187, 191])), false);
   await start('candidate');
-  const protocol = await (await fetch(`${base}/dsh-mermaid/config.json`)).json();
+  const protocol = await (await readConfig()).json();
   assert.equal(protocol.status, 'ready');
   assert.deepEqual(protocol.style, style);
   report.checks.upgraded = await fixture('upgraded', { modern: true, expectedFill: 'rgb(221, 238, 255)' });
@@ -193,12 +217,12 @@ try {
   report.checks.previewUsesPreservedStyle = true;
   await stop('candidate');
   await start('restart');
-  assert.deepEqual((await (await fetch(`${base}/dsh-mermaid/config.json`)).json()).style, style);
+  assert.deepEqual((await (await readConfig()).json()).style, style);
   await stop('restart');
   // An untouched profile must acquire the original default behavior after upgrading.
   await writeFile(patchPath, '[]\n', 'utf8');
   await start('defaults');
-  const defaults = await (await fetch(`${base}/dsh-mermaid/config.json`)).json();
+  const defaults = await (await readConfig()).json();
   assert.equal(defaults.status, 'ready');
   assert.equal(defaults.style.theme, 'auto');
   assert.equal(defaults.style.look, 'classic');
@@ -211,6 +235,5 @@ try {
   await writeFile(join(directory, 'report.json'), JSON.stringify(report, null, 2), 'utf8');
   console.log(JSON.stringify(report, null, 2));
 } finally {
-  await browser?.close();
-  await stop('final');
+  try { await stop('final'); } finally { await browser?.close(); }
 }

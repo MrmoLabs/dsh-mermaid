@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import vm from 'node:vm';
 
 test('browser bundle registers dsh-mermaid and its real runtime respects the documented DOM boundary', async (t) => {
@@ -28,7 +29,7 @@ test('browser bundle registers dsh-mermaid and its real runtime respects the doc
   assert.ok(packagedElkLicense.endsWith(elkLicense), 'the distribution must include the upstream ELK license');
   const runtimeRevision = createHash('sha256').update(runtime).digest('hex').slice(0, 12);
   const bundleBytes = Buffer.byteLength(bundle);
-  assert.ok(bundleBytes < 50_000, `client bootstrap unexpectedly grew to ${bundleBytes} bytes`);
+  assert.ok(bundleBytes < 53_000, `client bootstrap unexpectedly grew to ${bundleBytes} bytes`);
   assert.ok(runtime.length < 100_000 && chunks.some((chunk) => chunk.length > 100_000), 'the browser entry and heavy diagram modules must be split');
   assert.match(bundle, /\/dsh-mermaid\/runtime/);
   assert.ok(bundle.includes(runtimeRevision), 'client bootstrap has a stale runtime revision');
@@ -53,9 +54,12 @@ test('browser bundle registers dsh-mermaid and its real runtime respects the doc
   let runtimeStatus;
   const runtimeRoute = routes.get(host.RUNTIME_PREFIX);
   assert.equal(runtimeRoute.kind, 'prefix');
-  const runtimeRequest = async (method, url) => {
+  const runtimeRequest = async (method, url, acceptEncoding) => {
     const result = {};
-    await runtimeRoute.handler({ method, url }, { writeHead(status, headers) { result.status = status; result.headers = headers; }, end(body) { result.body = body; } });
+    await runtimeRoute.handler({ method, url, headers: { 'accept-encoding': acceptEncoding } }, {
+      writeHead(status, headers) { result.status = status; result.headers = headers; },
+      end(body) { result.body = body; },
+    });
     return result;
   };
   ({ status: runtimeStatus } = await runtimeRequest('HEAD', host.runtimeUrl()));
@@ -65,6 +69,18 @@ test('browser bundle registers dsh-mermaid and its real runtime respects the doc
   assert.equal(chunkResponse.status, 200);
   assert.deepEqual(chunkResponse.body, chunks[0]);
   assert.match(chunkResponse.headers['cache-control'], /immutable/);
+  const encodedRuntime = await runtimeRequest('GET', host.runtimeUrl(), 'br, gzip');
+  assert.equal(encodedRuntime.headers['content-encoding'], 'gzip');
+  assert.equal(encodedRuntime.headers.vary, 'Accept-Encoding');
+  assert.equal(encodedRuntime.headers['content-length'], encodedRuntime.body.length);
+  assert.deepEqual(gunzipSync(encodedRuntime.body), runtime);
+  const identityRuntime = await runtimeRequest('GET', host.runtimeUrl(), 'gzip;q=0, *;q=1');
+  assert.equal(identityRuntime.headers['content-encoding'], undefined);
+  assert.equal(identityRuntime.headers.vary, 'Accept-Encoding');
+  assert.deepEqual(identityRuntime.body, runtime);
+  const compressedHead = await runtimeRequest('HEAD', host.runtimeUrl(), 'gzip');
+  assert.deepEqual(compressedHead.headers, encodedRuntime.headers);
+  assert.equal(compressedHead.body, undefined);
   const previewUrl = host.runtimeUrl('preview-0');
   assert.notEqual(previewUrl, host.runtimeUrl());
   assert.deepEqual((await runtimeRequest('GET', previewUrl)).body, runtime);

@@ -7,7 +7,6 @@ export { preserveViewPosition } from './scroll.js';
 export { createFullscreenViewer } from './viewer.js';
 export { createInlinePreview } from './inline-preview.js';
 export { rasterizeSvg } from './png-export.js';
-export { supersedeRender } from './render-scheduling.js';
 export { applyDiagramPalette, ensureSvgAccessibility, hasFiniteSvgGeometry, hasSvgContent, localizeGeneratedSvgTitle, prepareSvgPreview, serializeSvg } from './svg.js';
 
 const FLOWCHART_HEADER = /^(?:flowchart|graph)\b/;

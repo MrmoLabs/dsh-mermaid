@@ -1,4 +1,6 @@
 import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { normalizeRenderConfig } from './render-config.js';
 import z from '@deepseek-ai/schemastery';
 import { isVolatile } from '@deepseek-ai/cosmokit';
@@ -13,11 +15,17 @@ const runtimeFiles = new Set(typeof __DSH_MERMAID_RUNTIME_FILES__ === 'undefined
 const settingsFile = new URL('./settings-runtime.js', import.meta.url);
 const styleFile = new URL('./card.css', import.meta.url);
 const activeServers = new WeakSet();
+const gzipAsset = promisify(gzip);
+const compressedRuntime = new Map();
 // The host owns this opaque JSON reference. The editor validates complete drafts
 // with the shared validator; direct file edits retain the existing fallback policy.
 const Config = z.any().volatile();
 
-async function serveAsset(req, res, read, mediaType = 'text/javascript', cache = 'public, max-age=31536000, immutable') {
+async function serveAsset(req, res, read, {
+  mediaType = 'text/javascript',
+  cache = 'public, max-age=31536000, immutable',
+  headers,
+} = {}) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { allow: 'GET, HEAD' });
     res.end();
@@ -25,7 +33,8 @@ async function serveAsset(req, res, read, mediaType = 'text/javascript', cache =
   }
   try {
     const body = await read();
-    res.writeHead(200, { 'content-type': `${mediaType}; charset=utf-8`, 'cache-control': cache });
+    res.writeHead(200, { 'content-type': `${mediaType}; charset=utf-8`, 'cache-control': cache,
+      'content-length': Buffer.byteLength(body), ...headers });
     res.end(req.method === 'HEAD' ? undefined : body);
   } catch {
     res.writeHead(404);
@@ -34,7 +43,28 @@ async function serveAsset(req, res, read, mediaType = 'text/javascript', cache =
 }
 
 function registerAsset(server, path, file, mediaType) {
-  return server.register({ kind: 'exact', path, handler: (req, res) => serveAsset(req, res, () => readFile(file), mediaType) });
+  return server.register({ kind: 'exact', path, handler: (req, res) => serveAsset(req, res, () => readFile(file), { mediaType }) });
+}
+
+function acceptsGzip(acceptEncoding = '') {
+  const weights = new Map();
+  for (const item of acceptEncoding.split(',')) {
+    const [name, ...parameters] = item.toLowerCase().split(';').map((part) => part.trim());
+    const quality = parameters.find((part) => part.startsWith('q='));
+    const weight = quality === undefined ? 1 : Number(quality.slice(2));
+    if (weight >= 0 && weight <= 1) weights.set(name, weight);
+  }
+  return (weights.get('gzip') ?? weights.get('*') ?? 0) > 0;
+}
+
+function readCompressedRuntime(file, read) {
+  if (!compressedRuntime.has(file)) {
+    compressedRuntime.set(file, read().then((body) => gzipAsset(body)).catch((error) => {
+      compressedRuntime.delete(file);
+      throw error;
+    }));
+  }
+  return compressedRuntime.get(file);
 }
 
 function serveRuntime(req, res) {
@@ -48,7 +78,12 @@ function serveRuntime(req, res) {
     res.end();
     return;
   }
-  return serveAsset(req, res, () => readFile(new URL(`./${file}`, import.meta.url)));
+  const asset = new URL(`./${file}`, import.meta.url);
+  const read = () => readFile(asset);
+  const compressed = acceptsGzip(req.headers?.['accept-encoding']);
+  const headers = { vary: 'Accept-Encoding' };
+  if (compressed) headers['content-encoding'] = 'gzip';
+  return serveAsset(req, res, compressed ? () => readCompressedRuntime(file, read) : read, { headers });
 }
 
 function apply(ctx, config) {
@@ -92,7 +127,7 @@ function apply(ctx, config) {
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: RUNTIME_PREFIX, handler: serveRuntime }), 'dsh-mermaid: runtime assets route');
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact', path: RUNTIME_PATH,
-    handler: (req, res) => serveAsset(req, res, () => `export * from '${runtimeUrl()}';export {default} from '${runtimeUrl()}';`, 'text/javascript', 'no-cache'),
+    handler: (req, res) => serveAsset(req, res, () => `export * from '${runtimeUrl()}';export {default} from '${runtimeUrl()}';`, { cache: 'no-cache' }),
   }), 'dsh-mermaid: runtime entry route');
   ctx.effect(() => registerAsset(ctx.webServer, SETTINGS_PATH, settingsFile), 'dsh-mermaid: settings runtime route');
   ctx.effect(() => registerAsset(ctx.webServer, STYLE_PATH, styleFile, 'text/css'), 'dsh-mermaid: card styles route');

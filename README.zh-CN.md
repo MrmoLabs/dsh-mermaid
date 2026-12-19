@@ -60,7 +60,7 @@ flowchart LR
 ### 3. 编辑源码
 
 - **编辑**并排显示源码和图形预览。卡片较窄时，预览移到源码下方。修改后预览会自动更新，渲染提示显示在预览面板内。
-- 草稿仅保存在当前页面。提供会话和消息标识的 DSH 宿主可在切回会话或卡片重建后找回与原文匹配的草稿。刷新前可复制或下载草稿。
+- 草稿保存在当前页面。提供会话和消息标识的 DSH 宿主可在切回会话或卡片重建后找回与原文匹配的草稿。消息原文改变后，可以在编辑页选择**恢复之前的草稿**。编辑内容过大或页面已保留 40 份草稿时，编辑页会提示复制或下载。刷新前请保存需要保留的草稿。
 - 新源码正在渲染或存在语法错误时，上次成功的图会继续显示，并给出提示。**复制源码**与 **.mmd** 始终使用原始草稿，包括注释和空白。源码面板内的**恢复原文**会恢复消息中的源码。
 - 出现错误后仍可打开**编辑**原地修复。宿主确认代码块已生成完毕时，首次语法错误会自动打开**编辑**。
 - Mermaid 提供行号时，语法提示会标出出错行。展开**错误详情**可以查看解析器输出。
@@ -246,7 +246,7 @@ node node_modules/playwright-core/cli.js install chromium --only-shell
 npm.cmd run check:browser -- --smoke
 ```
 
-运行 `npm.cmd run check:browser` 可执行完整 Chromium 测试。
+运行 `npm.cmd run check:browser` 可执行完整 Chromium 测试。运行 `npm.cmd run check:performance` 可检查默认流程图的传输大小、请求数和 40 张图的会话表现。
 
 <details>
 <summary>本地开发时手动安装</summary>
@@ -265,11 +265,12 @@ C:\Users\<用户名>\.dsh\profiles\web\node_modules\dsh-mermaid
 
 ```powershell
 npm.cmd run check
-npm.cmd run build
-npm.cmd pack --dry-run
-git status --short
-git diff --cached
+npm.cmd run check:browser
+npm.cmd run check:performance
+npm.cmd pack --ignore-scripts
 ```
+
+发布稳定版前，用已发布的安装包和候选包运行[隔离 profile 升级探针](test-support/upgrade-probe.mjs)，再完成 [Desktop 原生窗口验收](docs/DESKTOP_MANUAL_TEST.zh-CN.md)。从对应 Git 标签运行 **Publish to npm** 工作流，稳定版需确认升级结果。Alpha 标签发布到 `alpha`，稳定版标签发布到 `latest`。工作流会核对 npm 和 GitHub Release 使用同一个压缩包。
 
 ## 许可证
 

@@ -6,22 +6,27 @@ on:
       tag:
         description: Existing Git tag to publish
         required: true
-        default: v0.5.2
+      desktop_upgrade_verified:
+        description: Isolated DSH Desktop profile upgrade verified for this stable tag
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
 
     steps:
       - name: Check out release tag
         uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag }}
+          ref: refs/tags/${{ inputs.tag }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
@@ -30,13 +35,31 @@ jobs:
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
-      - name: Verify release tag
+      - name: Resolve release channel
+        id: release
         env:
           RELEASE_TAG: ${{ inputs.tag }}
-        run: node -e "const expected = 'v' + require('./package.json').version; if (process.env.RELEASE_TAG !== expected) { throw new Error('Expected tag ' + expected + ', received ' + process.env.RELEASE_TAG); }"
+          DESKTOP_UPGRADE_VERIFIED: ${{ inputs.desktop_upgrade_verified }}
+        run: |
+          node <<'NODE'
+          const { appendFileSync } = require('node:fs');
+          const { version } = require('./package.json');
+          const tag = `v${version}`;
+          if (process.env.RELEASE_TAG !== tag) throw new Error(`Expected release tag ${tag}`);
+          const release = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(alpha)\.(?:0|[1-9]\d*))?$/.exec(version);
+          if (!release) throw new Error(`Unsupported release version ${version}`);
+          const channel = release[1] ?? 'latest';
+          if (process.env.GITHUB_REF !== `refs/tags/${tag}`) {
+            throw new Error(`Run the release workflow from ${tag}`);
+          }
+          if (channel === 'latest' && process.env.DESKTOP_UPGRADE_VERIFIED !== 'true') {
+            throw new Error('Verify the isolated DSH Desktop upgrade before publishing a stable version.');
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\nchannel=${channel}\n`);
+          NODE
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Audit bundled and test dependencies
         run: npm audit --audit-level=high --registry=https://registry.npmjs.org
@@ -44,11 +67,24 @@ jobs:
       - name: Run checks
         run: npm run check
 
+      - name: Install headless Chromium and system dependencies
+        run: node node_modules/playwright-core/cli.js install chromium --only-shell --with-deps
+
+      - name: Run full browser regression checks
+        run: npm run check:browser
+
+      - name: Check runtime loading and conversation performance
+        run: npm run check:performance
+
+      - name: Build release archive
+        run: npm pack --ignore-scripts
+
       - name: Check npm version
         id: npm_version
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: |
-          version="$(node -p "require('./package.json').version")"
-          if npm view "dsh-mermaid@$version" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+          if npm view "dsh-mermaid@$RELEASE_VERSION" version --prefer-online --registry=https://registry.npmjs.org >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -56,19 +92,48 @@ jobs:
 
       - name: Publish package
         if: steps.npm_version.outputs.exists != 'true'
-        run: npm publish --access public
+        env:
+          NPM_CHANNEL: ${{ steps.release.outputs.channel }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: npm publish "./dsh-mermaid-$RELEASE_VERSION.tgz" --access public --tag "$NPM_CHANNEL"
 
-      - name: Build GitHub release archive
-        run: npm pack --ignore-scripts
+      - name: Verify npm and GitHub will serve the same archive
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          archive="dsh-mermaid-$RELEASE_VERSION.tgz"
+          expected="$(node -e 'const fs = require("node:fs"); const crypto = require("node:crypto"); console.log("sha512-" + crypto.createHash("sha512").update(fs.readFileSync(process.argv[1])).digest("base64"))' "$archive")"
+          for attempt in {1..12}; do
+            if actual="$(npm view "dsh-mermaid@$RELEASE_VERSION" dist.integrity --prefer-online --fetch-retries=0 --registry=https://registry.npmjs.org)" && [[ -n "$actual" ]]; then
+              if [[ "$actual" == "$expected" ]]; then exit 0; fi
+              echo "The published npm archive does not match $archive" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "npm has not returned an integrity value for $RELEASE_VERSION" >&2
+          exit 1
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          NPM_CHANNEL: ${{ steps.release.outputs.channel }}
         run: |
-          archive="dsh-mermaid-$(node -p "require('./package.json').version").tgz"
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+          archive="dsh-mermaid-$RELEASE_VERSION.tgz"
+          prerelease=false
+          release_flags=(--generate-notes)
+          if [[ "$NPM_CHANNEL" == 'alpha' ]]; then
+            prerelease=true
+            release_flags=(--prerelease --latest=false --notes-from-tag)
+          fi
+          if existing="$(gh release view "$RELEASE_TAG" --json isPrerelease --jq '.isPrerelease' 2>/dev/null)"; then
+            if [[ "$existing" != "$prerelease" ]]; then
+              echo "Existing GitHub release has a different prerelease status" >&2
+              exit 1
+            fi
             gh release upload "$RELEASE_TAG" "$archive" --clobber
           else
-            gh release create "$RELEASE_TAG" "$archive" --verify-tag --title "$RELEASE_TAG" --generate-notes
+            gh release create "$RELEASE_TAG" "$archive" --verify-tag --title "$RELEASE_TAG" "${release_flags[@]}"
           fi

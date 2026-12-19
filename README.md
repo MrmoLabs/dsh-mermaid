@@ -60,7 +60,7 @@ On older hosts, an incomplete code block can stay in **Diagram** while more sour
 ### 3. Edit the source
 
 - **Edit** opens a source panel alongside the diagram preview. On narrow cards the preview moves below the source. Changes re-render after a short debounce, and rendering messages appear in the preview panel.
-- Drafts are local to the page. On DSH hosts with conversation and message identifiers, matching drafts survive card rebuilding and conversation navigation. Copy or download a draft before refreshing.
+- Drafts are local to the page. On DSH hosts with conversation and message identifiers, matching drafts survive card rebuilding and conversation navigation. If the message source changes, use **Restore previous draft** in the editor. The editor warns when a draft exceeds the size limit or the page already holds 40 drafts. Copy or download your draft before refreshing.
 - While a new source is rendering, or when it has a syntax error, the last successful diagram stays visible with a notice. **Copy source** and **.mmd** always use the raw draft, including comments and whitespace. **Restore original** in the source panel restores the message source.
 - **Edit** remains available on errors. With a host-confirmed final code block, an initial syntax error opens **Edit** automatically.
 - Syntax errors show a line number when Mermaid reports one. Expand **Error details** for the full parser message.
@@ -246,7 +246,7 @@ node node_modules/playwright-core/cli.js install chromium --only-shell
 npm.cmd run check:browser -- --smoke
 ```
 
-Run `npm.cmd run check:browser` for the full Chromium suite.
+Run `npm.cmd run check:browser` for the full Chromium suite and `npm.cmd run check:performance` to check the default flowchart's transfer size, request count, and behavior in a 40-diagram conversation.
 
 <details>
 <summary>Manual installation for local development</summary>
@@ -265,11 +265,12 @@ Never commit the complete `.dsh` directory; it may contain conversations and cre
 
 ```powershell
 npm.cmd run check
-npm.cmd run build
-npm.cmd pack --dry-run
-git status --short
-git diff --cached
+npm.cmd run check:browser
+npm.cmd run check:performance
+npm.cmd pack --ignore-scripts
 ```
+
+Before publishing a stable tag, run [the upgrade probe](test-support/upgrade-probe.mjs) with a published archive and the candidate archive in a disposable profile, then complete the [native Desktop checks](docs/DESKTOP_MANUAL_TEST.zh-CN.md). Dispatch **Publish to npm** from the exact release tag and confirm the Desktop upgrade result for stable releases. Alpha tags publish to `alpha` and stable tags to `latest`. The workflow checks that npm and the GitHub release use the same archive.
 
 ## License
 

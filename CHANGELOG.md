@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## [0.6.0]
+
+- Upgrade to Mermaid 12.4.1 with DOMPurify 3.5.1. Keep Dagre defaults and the previous flowchart sizing while honoring explicit layouts and legacy `flowchart-elk`.
+- Recognize unlabelled UML use case, Agentflow, and chart aliases while leaving ordinary code blocks alone.
+- Match card, fullscreen, and image export backgrounds to the diagram's actual theme.
+- Compress Mermaid runtime assets in transit and enforce a loading budget for the default flowchart in CI.
+- Keep existing drafts when the cache fills, show when edits need exporting, and allow recovery after the original message changes.
+- Separate render scheduling from the card UI and cancel queued work when cards are disposed.
+- Verify the full browser suite before release and use the same archive for the selected npm channel and GitHub.
+
+## [0.6.0-alpha.1]
+
 - Upgrade the bundled renderer to Mermaid 12.4.1 and pin DOMPurify to 3.5.1. Keep Dagre as the default for existing diagram types that switched to ELK upstream, and preserve the previous flowchart node sizing and label wrapping defaults.
 - Recognize unlabelled UML use case, Agentflow and supported chart aliases. Keep assignments and function calls that start with diagram keywords as source.
 - Use ELK for the legacy `flowchart-elk` header unless the diagram specifies a layout.
@@ -158,6 +170,7 @@ All notable changes to this project are documented in this file.
 - Render Mermaid fenced code blocks as SVG diagrams in DSH Web.
 - Add diagram/source switching, dark-theme rerendering, streaming support, strict Mermaid security, and npm/GitHub installers.
 
+[0.6.0]: https://github.com/MrmoLabs/dsh-mermaid/compare/v0.5.3...v0.6.0
 [0.4.0]: https://github.com/MrmoLabs/dsh-mermaid/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/MrmoLabs/dsh-mermaid/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/MrmoLabs/dsh-mermaid/compare/v0.2.0...v0.3.0

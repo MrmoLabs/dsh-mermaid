@@ -16,6 +16,7 @@ const smokeCases = args[0] === '--smoke' ? new Set([
   'diamondAndZenUml', 'touchCanvas', 'runtimeChunkRetry',
   'disposingStalledCardReleasesQueue', 'legacyReplacementReleasesStalledDraw', 'renderingUsesOriginalPositionsAndTypes', 'recoversComplexLabelsWithoutChangingSource',
   'offCenterZoomKeepsSvgCoordinate', 'draftSurvivesRemountAndSettingsApply', 'fullscreenRetainsZoomAndBoundsAtResize',
+  'draftRetentionAcrossSourceChanges',
   'keyboardExportAndOptionalDiagnosticSource', 'zenUmlDarkPaletteAndExport',
   'rejectsInvalidSvgGeometry', 'preservesQuotesInPureSvgLabels', 'reportsMissingSeriesAndParserLocations',
   'recoversAdditionalFlowchartShapesAndEdges',
@@ -817,7 +818,7 @@ try {
     await run(scenario, async (page) => {
       await page.route(moduleRoutes, (route) => /\/0\/mermaid-runtime\.js$/.test(route.request().url())
         ? route.fulfill({ contentType: 'text/javascript', body: `
-          export { default, supersedeRender } from '/engine.js';
+          export { default } from '/engine.js';
           export function renderMermaid(id, source, signal) {
             window.stalledEditStarted = true;
             signal.addEventListener('abort', () => { window.stalledEditAborted = true; });
@@ -1231,6 +1232,38 @@ try {
     });
     await card.locator('svg').filter({ hasText: 'Second session' }).waitFor({ timeout: 4000 });
     assert.equal(await card.locator('textarea').inputValue(), secondDraft);
+    return true;
+  });
+
+  await run('draftRetentionAcrossSourceChanges', async (page) => {
+    await page.goto(origin + '/draft-navigation');
+    const card = page.locator('.dsh-mmd').first();
+    const editor = card.locator('textarea');
+    const openEditor = () => card.getByRole('button', { name: '编辑', exact: true }).click();
+    const previous = 'flowchart LR\nA[Retained draft]-->B';
+    const original = 'flowchart LR\nA[Updated message]-->B';
+    await card.locator('svg').waitFor();
+    await openEditor();
+    await editor.fill(previous);
+    await card.locator('svg').filter({ hasText: 'Retained draft' }).waitFor();
+    await editor.fill(previous + ' '.repeat(120_000));
+    await card.getByText('当前编辑内容太长', { exact: false }).waitFor();
+
+    await page.locator('article pre > code.language-mermaid').first().evaluate((code, source) => {
+      const replacement = code.cloneNode(false);
+      replacement.textContent = source;
+      code.replaceWith(replacement);
+    }, original);
+    await card.locator('svg').filter({ hasText: 'Updated message' }).waitFor();
+    await openEditor();
+    assert.equal(await editor.inputValue(), original);
+    await card.getByText('消息原文已变化。你可以恢复', { exact: false }).waitFor();
+    await card.getByRole('button', { name: '恢复之前的草稿' }).click();
+    assert.equal(await editor.inputValue(), previous);
+    await card.locator('svg').filter({ hasText: 'Retained draft' }).waitFor();
+    await card.getByRole('button', { name: '恢复原文', exact: true }).click();
+    assert.equal(await editor.inputValue(), original);
+    assert.equal(await card.getByRole('button', { name: '恢复之前的草稿' }).count(), 0);
     return true;
   });
 
